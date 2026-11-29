@@ -935,7 +935,7 @@ OUP (Oxford University Press) 由 `publisher/oup.py` 的 `OupHandler` 处理。
 - `<div class="table-full-width-wrap">` → 表格（含标题 + caption + 渲染 `<table>` 的 `.table-overflow` 版本）
 - `<div data-content-id="figN">` → 图注（图片由 `extract_figures_from_html()` 处理）
 
-公式通过 `<mjx-assistive-mml>` 内的 MathML 走 `mathml_to_latex_pandoc` 转 LaTeX。
+公式从原始响应读，两种形态都认：PTEP / MNRAS 是作者的 LaTeX 源码（独立公式 `div.tex-math`，行内 `|$…$|`），PNAS Nexus 是 MathML（走 `mathml_to_latex_pandoc`）。
 
 ### 图片提取
 
