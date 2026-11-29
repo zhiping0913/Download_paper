@@ -270,6 +270,18 @@ def cleanup_markdown(md_content: str) -> str:
     return md_content
 
 
+def normalize_gfm_math(md: str) -> str:
+    """``$`x`$`` / a ``math`` fence → ``$x$`` / ``$$x$$``.
+
+    pandoc 3.2+ writes GitHub's own math syntax from its gfm writer, older
+    versions write dollars. Every caller strips dollars, so the backticks
+    would end up *inside* the formula.
+    """
+    md = re.sub(r'^``` ?math[ \t]*\n(.*?)\n```[ \t]*$',
+                lambda m: f"$${m.group(1)}$$", md or '', flags=re.DOTALL | re.MULTILINE)
+    return re.sub(r'\$`(.+?)`\$', lambda m: f"${m.group(1)}$", md, flags=re.DOTALL)
+
+
 def mathml_to_latex_pandoc(mathml_html: str) -> str:
     """Convert MathML to LaTeX using pandoc"""
     try:
@@ -280,7 +292,7 @@ def mathml_to_latex_pandoc(mathml_html: str) -> str:
             format='html',
             extra_args=list(_mathjax_args())
         )
-        result = latex_md.strip()
+        result = normalize_gfm_math(latex_md).strip()
         result = re.sub(r'^<p>(.*)</p>$', r'\1', result, flags=re.DOTALL).strip()
         return result
     except:

@@ -194,6 +194,60 @@ class OupHandler(PublisherHandler):
         body = cls._strip_inline_math_delimiters(latex)
         return body
 
+    @staticmethod
+    def _tex_source(el) -> str:
+        """The author's LaTeX from a formula element, or '' if it has none.
+
+        The server response carries the source itself; MathJax replaces it
+        with MathML in the live DOM. Inline it reads ``|$\\dot M$|`` (often
+        followed by U+2060, a word joiner), display it is a ``div.tex-math``.
+        Outer delimiters and ``\\label`` are dropped, environments are kept.
+        """
+        node = el.find(class_='tex-math') or el
+        tex = re.sub(r'\s+', ' ', node.get_text('').replace('\u2060', '')).strip()
+        if len(tex) > 1 and tex[0] == '|' and tex[-1] == '|':
+            tex = tex[1:-1].strip()
+        for opener, closer in (('$$', '$$'), ('\\[', '\\]'),
+                               ('\\(', '\\)'), ('$', '$')):
+            if (tex.startswith(opener) and tex.endswith(closer)
+                    and len(tex) > len(opener) + len(closer)):
+                tex = tex[len(opener):-len(closer)].strip()
+                break
+        else:
+            # Undelimited text is TeX only if the markup or an environment
+            # says so; "x<sub>i</sub>" in a plain span must not be taken.
+            if (not tex.startswith('\\begin{')
+                    and 'tex-math' not in (node.get('class') or [])):
+                return ''
+        return re.sub(r'\\label\s*\{[^{}]*\}', '', tex).strip()
+
+    @classmethod
+    def _display_tex(cls, tex: str) -> str:
+        """Strip/convert the outer environment so *tex* is valid inside $$.
+
+        ``equation`` goes; numbering environments cannot nest inside ``$$``,
+        so ``align`` & co. become their inner forms.
+        """
+        inner_form = {'equation': '', 'displaymath': '', 'math': '',
+                      'align': 'aligned', 'eqnarray': 'aligned',
+                      'split': 'split', 'gather': 'gathered',
+                      'multline': 'gathered'}
+        while True:
+            m = re.match(r'^\\begin\{(\w+?)\*?\}(.*)\\end\{\1\*?\}\s*[.,;]?$',
+                         tex, re.DOTALL)
+            if not m or m.group(1) not in inner_form:
+                return tex
+            env, body = inner_form[m.group(1)], m.group(2).strip()
+            if f"\\begin{{{m.group(1)}" in body:
+                return tex      # two sibling environments, not one wrapper
+            body = re.sub(r'\\(?:nonumber|notag)(?![A-Za-z])\s*', '', body)
+            if env:
+                if m.group(1) == 'eqnarray':
+                    # three columns (lhs & = & rhs) -> two
+                    body = re.sub(r'&\s*(=|\\[A-Za-z]+|[<>+-])\s*&', r'&\1 ', body)
+                return f"\\begin{{{env}}} {body} \\end{{{env}}}"
+            tex = body
+
     @classmethod
     def _prepare_oup_fragment(cls, html_fragment: str) -> tuple:
         """Collapse OUP MathJax/xref markup to placeholders for HTML→MD pipeline.
@@ -241,10 +295,22 @@ class OupHandler(PublisherHandler):
             latex = cls._mathml_to_latex(math_tag) if math_tag else ''
             if latex:
                 inline_formula.replace_with(NavigableString(f" {stash(latex)} "))
+                continue
+            latex = '' if math_tag else cls._tex_source(inline_formula)
+            if latex:
+                # The source already has the right spacing around it.
+                inline_formula.replace_with(NavigableString(stash(latex)))
             else:
                 inline_formula.replace_with(
                     NavigableString(inline_formula.get_text(' ', strip=True))
                 )
+
+        # A display formula nested where the block walkers don't look (list
+        # item, footnote): keep it as $$…$$ rather than let pandoc escape it.
+        for wrap in soup.find_all('div', class_='formula-wrap'):
+            latex = cls._display_latex(wrap)
+            if latex:
+                wrap.replace_with(NavigableString(f" {stash('$' + latex + '$')} "))
 
         # Any leftover bare mjx-container that wasn't wrapped in inline-formula.
         for container in soup.find_all('mjx-container'):
@@ -306,8 +372,8 @@ class OupHandler(PublisherHandler):
         return md
 
     @classmethod
-    def _display_equation_to_md(cls, formula_wrap) -> str:
-        """Convert one ``<div class="formula-wrap">`` to a ``$$...$$`` block.
+    def _display_latex(cls, formula_wrap) -> str:
+        """LaTeX (with ``\\tag``) of one ``<div class="formula-wrap">``, or ''.
 
         The wrap may carry a trailing ``<span class="label title-label">(A1)</span>``
         sibling element — we append it as a ``\\tag{A1}`` inside the display math.
@@ -316,6 +382,9 @@ class OupHandler(PublisherHandler):
         latex = ''
         if math_tag:
             latex = cls._mathml_to_latex(math_tag, display=True)
+
+        elif formula_wrap.find('mjx-container') is None:
+            latex = cls._display_tex(cls._tex_source(formula_wrap))
 
         if not latex:
             # Fallback: take container alt/text
@@ -331,9 +400,17 @@ class OupHandler(PublisherHandler):
         if label_span:
             label_text = label_span.get_text(' ', strip=True)
             label_text = label_text.strip('() ').strip()
-            if label_text:
+            if label_text and '\\tag' not in latex:
                 latex = f"{latex}\\tag{{{label_text}}}"
+        return latex
 
+    @classmethod
+    def _display_equation_to_md(cls, formula_wrap) -> str:
+        """Convert one ``<div class="formula-wrap">`` to a ``$$...$$`` block."""
+        latex = cls._display_latex(formula_wrap)
+        if not latex:
+            print('  ⚠️  有一个 formula-wrap 没有取到公式')
+            return ''
         return f"\n$$\n{latex}\n$$\n"
 
     # ------------------------------------------------------------------
@@ -680,7 +757,11 @@ class OupHandler(PublisherHandler):
                 # inside a title survives (get_text() would strip it).
                 # h2 → ###, ..., h5/h6 → ###### (markdown caps at 6)
                 level = '#' * min(int(tag[1]) + 1, 6)
-                heading_md = render_heading_md(child, level)
+                # OUP's own |$…$| inline source needs OUP's own converter.
+                heading_md = render_heading_md(
+                    child, level,
+                    converter=(cls._convert_oup_fragment_to_md
+                               if child.find(class_='inline-formula') else None))
                 if heading_md:
                     body_parts.extend([heading_md, ''])
                 continue

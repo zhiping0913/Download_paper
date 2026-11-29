@@ -1696,6 +1696,17 @@ abbreviations` 在 md 里是**空白**，Table 9 的脚注也不见了。一个�
   模拟新版 pandoc（让新写法成功）探测出 `('--math-method=mathjax',)`；
   表格产出与基准**逐字节相同**
 
+### ❌ 新版 pandoc 的 `gfm` 公式带反引号（`normalize_gfm_math`）
+
+本机 pandoc 从 3.1.3 升到 **3.7.0.2** 之后，`gfm` writer 把行内公式写成 `` $`x`$ ``、独立公式写成
+`math` 围栏。`mathml_to_latex_pandoc` 用的正是 gfm，而调用方只剥美元符号，于是反引号
+**留在公式里面**（`` $$ `Y = …`\tag{1} $$ ``）—— **所有走 MathML 的出版商都受影响**，
+实测 ScienceDirect 的存档 `10.1016/j.crme.2014.06.011` 有 83 行中招，需重跑。
+
+- 📌 在共用函数里把输出归一回 `$x$` / `$$x$$`；不靠 `gfm-tex_math_gfm` 关扩展 ——
+  旧版 pandoc 不认识这个名字，会直接报错。旧写法经过它不变
+- 另有三处直接用 gfm 转表格：`wildcard` 和 `tandf` 的公式先换成占位符，不受影响；AIP 的已补
+
 ### 表格多的文章曾像卡死：每个单元格都在起 pandoc
 
 ❌ **实测**：IOP `10.1088/2515-7647/ac9e2f`（*"…data tables and best practices"*，
@@ -2372,6 +2383,18 @@ Navigator.prototype 上: function get webdriver() { [native code] }
 
 ### OUP / Silverchair (`10.1093`, academic.oup.com)
 
+- ❌ **公式有两种形态，原来只认 MathML**（用户报告 `10.1093/ptep/pts067` 没有独立公式）。
+  改读原始响应之后，PTEP / MNRAS 这类文章**一个 `<math>` 都没有**，是作者的 LaTeX：
+  独立公式在 `div.formula-wrap > div.disp-formula > div.tex-math`
+  （`\begin{equation}…\end{equation}`，编号在旁边的 `span.label`），行内是
+  `span.inline-formula` 里的 `|$\dot M$|`，后面常跟一个 U+2060。旧代码对前者**静默返回空**，
+  对后者让 pandoc 转义成 `\|\$\\dot M\$\|`。PNAS Nexus 仍是 MathML，两条路都留着
+- 📌 `_tex_source()` 取源码、去 `\label`；`_display_tex()` 剥 `equation`，把 `align`/`eqnarray`
+  等换成 `aligned`（它们不能套在 `$$` 里）；`formula-wrap` 取不到公式时现在会打印一行。
+  标题含行内公式时走 OUP 自己的转换器（通用那条不认 `|$…$|`）
+- ✅ 实测（原始响应里的个数 → md）：`ptep/pts067` 独立 7→7（全带 `\tag`）、行内 33→33；
+  `mnras/stz656` 23→23、12→12；`pnasnexus/pgag197`（MathML）6→6；
+  残留的 `\$`、裸 `\begin` 各 0
 - ❌ **`div.boxed-text` 之前整块被丢掉**。PNAS Nexus 把 **Significance Statement**
   放在这里，而它是 `ArticleFulltext` 的**直接子节点**，`_walk_body` 认不出就落到
   最后那句「其余一律跳过」—— 表现是 md 里**根本没有这一段**，日志里也看不出异常

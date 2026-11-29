@@ -16,6 +16,7 @@ from html_to_md_converter import (
     cleanup_markdown,
     convert_html_to_markdown,
     mathml_to_latex_pandoc,
+    normalize_gfm_math,
     remove_newlines_in_paragraph,
 )
 from publisher.base import PublisherHandler
@@ -349,7 +350,7 @@ class AIPHandler(PublisherHandler):
         import pypandoc
         table_html = str(table)
         md = pypandoc.convert_text(table_html, writer, format='html', extra_args=['--wrap=none'])
-        md = md.strip()
+        md = (normalize_gfm_math(md) if writer == "gfm" else md).strip()
 
         # Restore LaTeX placeholders
         for idx, latex in enumerate(formulas):
