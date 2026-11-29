@@ -308,10 +308,9 @@ class RCSIHandler(PublisherHandler):
 
         metadata = {
             'title': ' '.join(titles),
-            # The folder keeps the English title: it is what the DOI resolves
-            # to in Crossref, and a Cyrillic directory name is harder to type
-            # and search for on the machines this corpus is read on.
-            '_dir_title': en_title or ru_title,
+            # The folder is named after the Russian title -- the record; the
+            # English one (sometimes only a transliteration) is the fallback.
+            '_dir_title': ru_title or en_title,
             '_title_en': en_title,
             '_title_ru': ru_title,
             'authors': authors,
