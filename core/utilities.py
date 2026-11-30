@@ -447,8 +447,8 @@ def url_looks_like_bot_challenge(url: str) -> bool:
 #   tab      a new tab in the browser already holding the article
 #   fresh    a throwaway Chrome seeded from the real profile
 #
-# Each kind names the rung it *starts* at; a failure falls through to the ones
-# below. This lives here rather than in complete_paper_extraction because
+# Each kind names the rung it *starts* at (a failure falls through to the ones
+# below), or a comma list of exactly the rungs to use. This lives here rather than in complete_paper_extraction because
 # publisher handlers need it too: the dependency runs one way (main module ->
 # publisher), and a handler importing the main module would be the first cycle
 # in the tree.
@@ -703,6 +703,16 @@ def fresh_chrome_enabled() -> bool:
     return True
 
 
+_fetch_warned: set = set()
+
+
+def _warn_fetch_once(message: str) -> None:
+    """The ladder is rebuilt for every figure; say each thing once."""
+    if message not in _fetch_warned:
+        _fetch_warned.add(message)
+        print(f"  ⚠️  {message}")
+
+
 def fetch_ladder(kind: str, default: tuple = ('tab', 'fresh')) -> tuple:
     """Rungs to try for *kind*, in order.
 
@@ -710,15 +720,43 @@ def fetch_ladder(kind: str, default: tuple = ('tab', 'fresh')) -> tuple:
     unrecognised value is ignored rather than fatal -- a typo in a launch
     script should not stop a download.
 
-    A configured value truncates: ``DP_FETCH_PDF=fresh`` means *only* the
-    throwaway Chrome, which is what someone naming a rung explicitly wants.
-    *default* is a full order instead, so a caller can express a preference
-    that is not a prefix of request/tab/fresh -- a headed PDF wants
-    ('fresh', 'tab', 'referer'), and truncation could not say that.
+    Two forms:
+
+    * one name truncates -- that rung *and every one below it*
+      (``fresh`` -> fresh, referer);
+    * a comma list is exact -- those rungs and no others
+      (``request,fresh`` -> request, fresh; ``fresh,`` -> fresh alone).
+      Rungs always run in FETCH_TIERS order, however the list is written:
+      each downloader walks them in that fixed order.
+
+    *default* is a full order instead, used when nothing is configured.
     """
     start = (os.environ.get(f'DP_FETCH_{kind.upper()}')
              or os.environ.get('DP_FETCH_ORDER')
              or '').strip().lower()
+    if ',' in start:
+        names = [n.strip() for n in start.split(',') if n.strip()]
+        unknown = [n for n in names if n not in FETCH_TIERS]
+        if unknown:
+            _warn_fetch_once(f"取数阶梯里不认识的层名 {unknown}，已忽略"
+                             f"（可用: {'/'.join(FETCH_TIERS)}）")
+        wanted = tuple(t for t in FETCH_TIERS if t in names)
+        if wanted:
+            if not DP_HTTP_FIRST:
+                wanted = tuple(t for t in wanted if t != 'request')
+            if not fresh_chrome_enabled():
+                wanted = tuple(t for t in wanted if t != 'fresh')
+            # An exact list never grows a rung nobody asked for, so this may
+            # come back empty -- unlike the truncating form below.
+            if not wanted:
+                _warn_fetch_once(f"取数阶梯 {start!r} 里的层都被 DP_HTTP_FIRST=0 / "
+                                 "DP_PDF_FRESH_CHROME=0 关掉了，这类资源不会下载")
+            return wanted
+        start = ''
+    elif start and start not in FETCH_TIERS:
+        _warn_fetch_once(f"不认识的取数层 {start!r}，按默认顺序"
+                         f"（可用: {'/'.join(FETCH_TIERS)}，或逗号分隔的列表）")
+
     if start in FETCH_TIERS:
         # DP_HTTP_FIRST=0 predates this and says exactly "skip the plain
         # request".

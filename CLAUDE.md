@@ -1387,7 +1387,13 @@ PDF、图片、补充材料、API/页面（如 IOP 的 `/data`）走的是**同�
   Cloudflare 的 clearance cookie 绑定 UA、IP 和 **TLS 指纹**，`requests` 三样都对不上
 - ⚠️ **显式配置是截断语义**：从指定那层起、连同其后各层。`DP_FETCH_PDF=fresh`
   得到的是 `('fresh','referer')` 而**不是**只有 fresh；要真的只跑一层，得指定最后
-  那层（`DP_FETCH_PDF=referer` → `('referer',)`）
+  那层（`DP_FETCH_PDF=referer` → `('referer',)`），或写成列表
+- 📌 **逗号列表是精确语义**：`DP_FETCH_FIGURE=request,fresh` 就只走这两层，fresh 失败即
+  失败；`fresh,`（带逗号）= 只有 fresh。四类资源和 `DP_FETCH_ORDER` 都认。执行顺序固定为
+  request→tab→fresh→referer，与列表里的书写顺序无关。不认识的层名忽略并警告一次；
+  列表里的层全被 `DP_HTTP_FIRST=0` / `DP_PDF_FRESH_CHROME=0` 关掉时**不会**补一层 tab
+- ❌ 顺带修掉：PDF 只在 `ladder[0] == 'fresh'` 时才走 fresh，于是没有 tab 而 request 在前的
+  阶梯（`request,fresh`，以及没有浏览器上下文时的 `DP_FETCH_PDF=request`）会漏掉 fresh
 - 而调用方给的 `default` 是**完整顺序**：PDF 默认 `('tab','fresh','referer')`，
   **有头无头一样**（理由见上面「PDF 下载顺序」——`fresh` 优先那版已被实测推翻）。
   截断语义表达不了「重排」，所以 `fetch_ladder()` 仍把「截断」和「默认顺序」

@@ -48,7 +48,9 @@ export DP_HTTP_USER_AGENT="Mozilla/5.0 ..."            # 直接请求用的 UA�
 # 取数阶梯：request（带 cookies 的裸 HTTP）→ tab（现有浏览器新标签页）
 #         → fresh（一次性 Chrome）→ referer（一次性 Chrome 先开来路页再点击跳转，仅下载类）
 #         图片/补充材料默认止于 fresh；显式设 DP_FETCH_FIGURE / DP_FETCH_SUPPLEMENT 才会走到 referer
-# 取值是「从哪一层开始」，失败自动向下回退
+# 单个层名 = 「从哪一层开始」，失败自动向下回退（fresh → fresh+referer）
+# 逗号列表 = 只用列出的这几层（request,fresh → 只有这两层，fresh 失败即失败；「fresh,」= 只有 fresh）
+#            执行顺序固定为 request→tab→fresh→referer，与书写顺序无关
 export DP_FETCH_ORDER=tab                              # 全局默认（默认 tab）
 export DP_FETCH_PDF=tab                                # 单类覆盖：pdf
 export DP_FETCH_FIGURE=tab                             #           图片

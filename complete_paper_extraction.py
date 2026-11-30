@@ -2411,7 +2411,11 @@ async def download_pdf(
                 print(f"    ✓ 保存: {filename} [直接下载]")
                 return filename
 
-        if ladder and ladder[0] == 'fresh':
+        # Before the tab when the ladder says so -- and also when there is no
+        # tab rung at all. Testing ladder[0] alone skipped 'fresh' entirely
+        # for ('request', 'fresh').
+        if 'fresh' in ladder and ('tab' not in ladder or
+                                  ladder.index('fresh') < ladder.index('tab')):
             saved = await _try_fresh_chrome_download(
                 pdf_url, output_dir, filename, headless=not force_headed)
             if saved:
@@ -2425,13 +2429,16 @@ async def download_pdf(
         if 'tab' not in ladder:
             # Still give 'referer' its turn: with the ladder truncated to
             # ('referer',) this is the only place it could ever run.
+            if 'referer' in ladder and not referer_url:
+                print("    ⚠️  没有来路页，referer 层无法执行")
             if 'referer' in ladder and referer_url:
                 saved = await _try_fresh_chrome_download(
                     pdf_url, output_dir, filename,
                     headless=not force_headed, referer_url=referer_url)
                 if saved:
                     return saved
-            print("    ⚠️  阶梯里没有浏览器标签页这一层，不再尝试")
+            print(f"    ⚠️  阶梯 {'/'.join(ladder) or '（空）'} 各层都没拿到，"
+                  "不再尝试")
             return None
 
         # pdf_link 直连模式下没有浏览器可以回退 —— 整条流程只起那一个一次性

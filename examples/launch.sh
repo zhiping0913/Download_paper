@@ -139,17 +139,17 @@ export CHROME_PROFILE_ROOT="${CHROME_PROFILE_ROOT:-/tmp/dp_profiles}"
 #       DP_FETCH_PDF=referer  →  ('referer',)              要只跑一层就指定最后那层
 #       DP_FETCH_PDF=request  →  ('request','tab','fresh','referer')
 #
-# ⚠️ 不设的时候走的是【调用方给的完整顺序】，而不是 request→tab→fresh→referer：
-#       有头 PDF   ('fresh', 'tab', 'referer')     ← 先一次性 Chrome
-#       无头 PDF   ('tab', 'fresh', 'referer')
-#       其它资源   ('tab', 'fresh')
-#    有头之所以把 fresh 排在 tab 前面是有实测支撑的：主实例自打开正文页起就被
-#    Playwright 接管、带着自动化指纹，而且正文域名过掉的 Cloudflare 对 PDF 域名
-#    （如 pdf.sciencedirectassets.com）并不算数 —— clearance cookie 绑在签发它的
-#    主机上。「截断」表达不了这种重排，所以两种语义并存；一旦在这里显式设了值，
-#    拿到的就是截断顺序，那个重排就没了。没有特殊理由就让它空着。
+# 写成【逗号列表】则是精确语义 —— 只用列出的这几层，最后一层失败就算失败：
+#       DP_FETCH_FIGURE=request,fresh  →  ('request', 'fresh')
+#       DP_FETCH_FIGURE=fresh,         →  ('fresh',)         带逗号 = 只有这一层
+#    执行顺序固定为 request→tab→fresh→referer，与书写顺序无关。
 #
-# 写错值不会报错，会被忽略并退回默认顺序（启动脚本里的一个拼写错误不该中断下载）。
+# 不设的时候走的是【调用方给的完整顺序】：
+#       PDF（有头无头一样）   ('tab', 'fresh', 'referer')
+#       图片 / 补充材料       ('request', 'tab', 'fresh')
+#       API / 页面            ('tab', 'fresh')
+#
+# 写错值不会中断下载：不认识的层名被忽略并警告一次，全都不认识就用默认顺序。
 
 # export DP_FETCH_ORDER=tab              # 全局：四类资源统一从这一层开始
 # export DP_FETCH_PDF=tab                # 单类覆盖，优先级高于 DP_FETCH_ORDER
