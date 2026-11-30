@@ -249,9 +249,10 @@ export DP_FIGURE_TIMEOUT=60              # 默认 60
 # ---------------------------------------------------------------------------
 
 export DP_MAX_RETRIES=5                  # 通用下载（含 PDF）。默认 5
-export DP_IMG_MAX_RETRIES=3              # 图片。默认 3
+export DP_IMG_MAX_RETRIES=3              # 图片（含 key image）。高清、低清回退各这么多次。默认 3
 export DP_SUPP_MAX_RETRIES=5             # 补充材料。默认 5
-export DP_RETRY_DELAY=90                 # PDF：每次重试前固定等这么久（不递增）。默认 90
+export DP_RETRY_DELAY=90                 # PDF / 补充材料：每次重试前固定等这么久（不递增）。默认 90
+export DP_IMG_RETRY_DELAY=10             # 图片（含 key image）单独的间隔。默认 10
 
 # ---------------------------------------------------------------------------
 # 5. 批处理间隔（秒）—— 相邻两篇论文之间的随机 sleep
@@ -302,7 +303,7 @@ for v in CHROME_PATH CHROME_DEBUG_PORT CHROME_AUX_DEBUG_PORT \
          DP_PDF_DOWNLOAD_TIMEOUT DP_PDF_DOWNLOAD_COMPLETE_TIMEOUT \
          DP_SUPPLEMENTAL_TIMEOUT DP_SUPPLEMENTAL_DOWNLOAD_COMPLETE_TIMEOUT \
          DP_FIGURE_TIMEOUT \
-         DP_MAX_RETRIES DP_IMG_MAX_RETRIES DP_SUPP_MAX_RETRIES DP_RETRY_DELAY \
+         DP_MAX_RETRIES DP_IMG_MAX_RETRIES DP_SUPP_MAX_RETRIES DP_RETRY_DELAY DP_IMG_RETRY_DELAY \
          BATCH_SLEEP_MIN BATCH_SLEEP_MAX \
          DP_SCIHUB_MIRRORS DP_SCIHUB_HEADLESS \
          CAPTURED_DATA_DIR OUTPUT_DIR_DEFAULT; do

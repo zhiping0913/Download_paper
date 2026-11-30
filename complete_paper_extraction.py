@@ -1962,6 +1962,29 @@ async def retry_download(download_func, *args, max_retries=DP_MAX_RETRIES, retry
     return None
 
 
+async def _download_image(page, url: str, fig_num: int, output_dir: Path,
+                          context, force_headed: bool, referer_url: str = '',
+                          fallback_url: str = None) -> Optional[str]:
+    """One image -- figure or key image -- with retries and its fallback URL.
+
+    The only definition of how an image is retried. The key image used to call
+    download_figure directly and got a single attempt, and the high-res URL
+    used to count with DP_MAX_RETRIES, so DP_IMG_MAX_RETRIES governed nothing
+    but the fallback.
+    """
+    for attempt_url in dict.fromkeys(u for u in (url, fallback_url) if u):
+        if attempt_url != url:
+            print(f"  ↪️  Figure {fig_num}: 高清链接失败，回退到原始链接")
+        saved = await retry_download(
+            download_figure,
+            page, attempt_url, fig_num, output_dir, context, force_headed,
+            referer_url=referer_url,
+            max_retries=DP_IMG_MAX_RETRIES, retry_delay=DP_IMG_RETRY_DELAY)
+        if saved:
+            return saved
+    return None
+
+
 async def _download_all_resources(
     page,
     links: dict,
@@ -2063,21 +2086,10 @@ async def _download_all_resources(
                     fig_match = re.search(r'(\d+)$', str(fig_id))
                     fig_num = fig_match.group(1) if fig_match else str(fig_id)
 
-                    img_filename = await retry_download(
-                        download_figure,
-                        download_page, fig_url, int(fig_num), output_dir, download_context, force_headed,
-                        referer_url=referer_url,
-                        max_retries=DP_MAX_RETRIES, retry_delay=DP_IMG_RETRY_DELAY
-                    )
-                    # Fall back to the original (lower-res) URL if the high-res fetch failed
-                    if not img_filename and fallback_url and fallback_url != fig_url:
-                        print(f"  ↪️  Figure {fig_num}: 高清链接失败，回退到原始链接")
-                        img_filename = await retry_download(
-                            download_figure,
-                            download_page, fallback_url, int(fig_num), output_dir, download_context, force_headed,
-                            referer_url=referer_url,
-                            max_retries=DP_IMG_MAX_RETRIES, retry_delay=DP_IMG_RETRY_DELAY
-                        )
+                    img_filename = await _download_image(
+                        download_page, fig_url, int(fig_num), output_dir,
+                        download_context, force_headed, referer_url,
+                        fallback_url=fallback_url)
                     if img_filename:
                         downloads['figures'][fig_num] = img_filename
                 except Exception as e:
@@ -2090,15 +2102,10 @@ async def _download_all_resources(
         if key_image_url:
             print("\n🔑 下载Key Image...")
             try:
-                img_filename = await download_figure(
-                    download_page,
-                    key_image_url,
+                img_filename = await _download_image(
+                    download_page, key_image_url,
                     0,  # Use 0 as fig_num for key image
-                    output_dir,
-                    download_context,
-                    force_headed,
-                    referer_url=referer_url,
-                )
+                    output_dir, download_context, force_headed, referer_url)
                 if img_filename:
                     # Rename to key_image.png
                     key_image_path = output_dir / "key_image.png"
