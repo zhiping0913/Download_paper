@@ -2066,6 +2066,7 @@ async def _download_all_resources(
                     img_filename = await retry_download(
                         download_figure,
                         download_page, fig_url, int(fig_num), output_dir, download_context, force_headed,
+                        referer_url=referer_url,
                         max_retries=DP_MAX_RETRIES, retry_delay=DP_IMG_RETRY_DELAY
                     )
                     # Fall back to the original (lower-res) URL if the high-res fetch failed
@@ -2074,6 +2075,7 @@ async def _download_all_resources(
                         img_filename = await retry_download(
                             download_figure,
                             download_page, fallback_url, int(fig_num), output_dir, download_context, force_headed,
+                            referer_url=referer_url,
                             max_retries=DP_IMG_MAX_RETRIES, retry_delay=DP_IMG_RETRY_DELAY
                         )
                     if img_filename:
@@ -2095,6 +2097,7 @@ async def _download_all_resources(
                     output_dir,
                     download_context,
                     force_headed,
+                    referer_url=referer_url,
                 )
                 if img_filename:
                     # Rename to key_image.png
@@ -2145,6 +2148,7 @@ async def _download_all_resources(
                 download_page,
                 force_headed,
                 article_url=_article_url,
+                referer_url=referer_url,
             )
             downloads['supplemental'] = list(descriptions.keys())
             # Keep the labels too, keyed by the name on disk. figshare serves
@@ -2631,6 +2635,7 @@ async def download_supplemental_materials(
     page=None,
     force_headed: bool = False,
     article_url: str = None,
+    referer_url: str = '',
 ) -> tuple:
     """在浏览器中打开新标签页下载补充材料文件（保持登录态）
 
@@ -3137,17 +3142,26 @@ async def download_supplemental_materials(
                 # browser has been driven by Playwright long enough to be
                 # refused. Keyed off the counter because the tab path above
                 # reports success either way.
-                if downloaded_count == count_before and 'fresh' in supp_ladder:
+                for _rung, _ref, _label in (
+                        ('fresh', '', '一次性 Chrome'),
+                        ('referer', referer_url, '来路页点击')):
+                    if (downloaded_count != count_before
+                            or _rung not in supp_ladder):
+                        continue
+                    if _rung == 'referer' and not _ref:
+                        print("    ⚠️  没有来路页，referer 层无法执行")
+                        continue
                     fresh_saved = await _try_fresh_chrome_download(
                         url, output_path.parent, output_path.name,
                         headless=not force_headed,
+                        referer_url=_ref,
                         complete_timeout=DP_SUPPLEMENTAL_DOWNLOAD_COMPLETE_TIMEOUT)
                     if fresh_saved:
                         output_path = _detect_and_rename(
                             output_path.parent / fresh_saved)
                         file_size_mb = output_path.stat().st_size / (1024 * 1024)
                         print(f"    ✓ 已保存: {output_path.name} "
-                              f"({file_size_mb:.2f} MB) [一次性 Chrome]")
+                              f"({file_size_mb:.2f} MB) [{_label}]")
                         downloaded_count += 1
                         saved_name = _rel_saved_name(output_path)
                         downloaded_descriptions[saved_name] = (
@@ -3431,8 +3445,12 @@ def _http_download_to(url: str, dest: Path, referer: str = None,
         return False
 
 
-async def download_figure(page, fig_url: str, fig_num: int, output_dir: Path, context=None, force_headed: bool = False) -> str:
-    """下载高分辨率图片：按取数阶梯 request → tab → fresh 依次尝试。"""
+async def download_figure(page, fig_url: str, fig_num: int, output_dir: Path, context=None, force_headed: bool = False, referer_url: str = '') -> str:
+    """下载高分辨率图片：按取数阶梯 request → tab → fresh → referer 依次尝试。
+
+    The default stops at ``fresh``; ``referer`` runs when DP_FETCH_FIGURE /
+    DP_FETCH_ORDER names a rung (which keeps every rung after it).
+    """
     # Resolved before the try: the last rung runs after the except/finally, so
     # an exception raised before this point must not leave it undefined.
     # Figures start with a plain HTTP request, as the project's core rule
@@ -3472,6 +3490,14 @@ async def download_figure(page, fig_url: str, fig_num: int, output_dir: Path, co
             if ok:
                 print(f"    ✓ 保存: {img_filename} [直接下载]")
                 return img_filename
+
+        # ⚠️ Everything from here to the `finally` is the tab rung. It used to
+        # run whatever the ladder said, so DP_FETCH_FIGURE=fresh / =referer
+        # still fetched every figure through a tab.
+        if 'tab' not in fig_ladder:
+            return await _figure_via_throwaway_chrome(
+                fig_ladder, fig_url, fig_num, output_dir, force_headed,
+                referer_url)
 
         download_page = await context.new_page() if force_headed and context is not None else page
 
@@ -3555,18 +3581,40 @@ async def download_figure(page, fig_url: str, fig_num: int, output_dir: Path, co
         except:
             pass
 
-    # Last rung: a Chrome that has never been automated. Some publishers put
-    # the figure host behind the same challenge as the article, and by now the
-    # shared browser has been driven by Playwright long enough to be refused.
-    if 'fresh' in fig_ladder and fig_url:
-        fresh_name = original_image_filename(fig_url, fig_num)
+    # Below the tab: a Chrome that has never been automated. Some publishers
+    # put the figure host behind the same challenge as the article, and by now
+    # the shared browser has been driven by Playwright long enough to be
+    # refused.
+    return await _figure_via_throwaway_chrome(
+        fig_ladder, fig_url, fig_num, output_dir, force_headed, referer_url)
+
+
+async def _figure_via_throwaway_chrome(fig_ladder: tuple, fig_url: str,
+                                       fig_num: int, output_dir: Path,
+                                       force_headed: bool,
+                                       referer_url: str = '') -> Optional[str]:
+    """The two rungs of the figure ladder that need no shared browser."""
+    if not fig_url:
+        return None
+    name = original_image_filename(fig_url, fig_num)
+    if 'fresh' in fig_ladder:
         saved = await _try_fresh_chrome_download(
-            fig_url, output_dir, fresh_name, headless=not force_headed,
+            fig_url, output_dir, name, headless=not force_headed,
             complete_timeout=DP_FIGURE_TIMEOUT * 3)
         if saved:
             print(f"    ✓ 保存: {saved} [一次性 Chrome]")
             return saved
-
+    if 'referer' in fig_ladder:
+        if not referer_url:
+            print("    ⚠️  没有来路页，referer 层无法执行")
+            return None
+        saved = await _try_fresh_chrome_download(
+            fig_url, output_dir, name, headless=not force_headed,
+            referer_url=referer_url,
+            complete_timeout=DP_FIGURE_TIMEOUT * 3)
+        if saved:
+            print(f"    ✓ 保存: {saved} [来路页点击]")
+            return saved
     return None
 
 

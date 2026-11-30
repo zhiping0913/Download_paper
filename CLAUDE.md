@@ -1305,6 +1305,16 @@ PDF、图片、补充材料、API/页面（如 IOP 的 `/data`）走的是**同�
 
 - 环境变量给的是「**从哪一层开始**」，失败自动向下回退：全局 `DP_FETCH_ORDER`，
   单类覆盖 `DP_FETCH_{PDF,FIGURE,SUPPLEMENT,API}`，取值 `request|tab|fresh|referer`
+- ❌ **图片和补充材料曾经没有 `referer` 层，图片的 tab 层还不看阶梯**（用户报告
+  `DP_FETCH_FIGURE=referer` 仍走 tab）。`download_figure` 的标签页那段无条件执行，
+  `referer_url` 也只传给了 PDF。现在三类下载都接上；图片/补充材料的**默认**仍止于
+  `fresh`，显式配置（截断语义）才会走到 `referer`
+- 📌 图片、视频点击后是**显示**出来的，没有 download 事件：先用
+  `Page.getResourceContent` 取点击那次的响应（不再发请求），取不到（AIP 的 CDN）或是
+  媒体则取流。⚠️ 每张图要起一次 Chrome 并重载来路页，很慢
+- ✅ 实测 `DP_FETCH_FIGURE=referer`：Optica `10.1364/OE.444043` 10/10（有头）、
+  AIP `10.1063/5.0326077` 12/12（无头）、IOP `10.1088/1361-6587/aaa57d` 7/7，
+  加 `DP_FETCH_SUPPLEMENT=referer` 其 mp4 为 1,140,156 字节
 - ⚠️ **`referer` 层为什么必须用「点击」而不是设 HTTP 头**：实测（本地服务器抓真实请求头）
   —— 直接启动到 PDF 链接会发出「无 Referer + `Sec-Fetch-Site: none`」的请求，形同凭空直达；
   而用 CDP 的 `Network.setExtraHTTPHeaders` 补一个 Referer，又会造出「有 Referer 却**缺**

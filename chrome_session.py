@@ -3208,11 +3208,75 @@ async def _download_via_referer_click(session, referer_url: str, target_url: str
         print(f"  ⚠️  点击跳转失败: {type(exc).__name__}: {str(exc)[:80]}")
         return result
 
-    landed = await _await_download(download_dir, timeout_s=timeout_s)
+    # An image, a video, plain text: Chrome displays it and no download event
+    # can ever fire, so waiting the whole budget for one is pure loss.
+    landed = await _await_download(download_dir, timeout_s=3)
+    if not landed:
+        landed = await _save_displayed_target(ws_url, target_url, before_url,
+                                              download_dir)
+    if not landed:
+        landed = await _await_download(download_dir, timeout_s=timeout_s)
     if landed:
         result = {'success': True, 'downloaded_file': landed,
                   'target_id': None, 'ws_url': None}
     return result
+
+
+async def _save_displayed_target(ws_url: str, target_url: str,
+                                 before_url: str, download_dir: str) -> str:
+    """Save what the referer click made the tab *display*. '' if it did not.
+
+    The bytes of the clicked response itself are read first
+    (``Page.getResourceContent`` -- no further request), because that is the
+    one request this rung exists to make. Media is fetched as a stream
+    instead: the player only ever holds ranges of it.
+    """
+    kind = now = ''
+    try:
+        async with websockets.connect(ws_url, max_size=None,
+                                      open_timeout=10) as ws:
+            # Bounded: a slow image is still arriving when the tab commits.
+            for _ in range(30):
+                got = await _send(ws, "Runtime.evaluate", {
+                    "expression": "[document.readyState, document.contentType,"
+                                  " location.href].join(' ')",
+                    "returnByValue": True})
+                state, kind, now = (
+                    ((got.get('result') or {}).get('value') or '  ')
+                    .split(' ', 2))
+                if now == before_url or state == 'complete':
+                    break
+                await asyncio.sleep(1)
+            if not now or now == before_url or kind in (
+                    'text/html', 'application/xhtml+xml'):
+                return ''
+            if kind.startswith('image/'):
+                await _send(ws, "Page.enable")
+                tree = await _send(ws, "Page.getFrameTree")
+                frame = (tree.get('frameTree') or {}).get('frame') or {}
+                got = await _send(ws, "Page.getResourceContent", {
+                    "frameId": frame.get('id'), "url": now})
+                data = got.get('content') or ''
+                body = (base64.b64decode(data) if got.get('base64Encoded')
+                        else data.encode('utf-8', 'replace'))
+                # SVG is XML, which looks_like_html_bytes would refuse.
+                if body and ('svg' in kind
+                             or not looks_like_html_bytes(body)):
+                    dest = os.path.join(download_dir,
+                                        safe_download_name(target_url))
+                    with open(dest, 'wb') as fh:
+                        fh.write(body)
+                    print(f"  ✓ 浏览器把它显示出来了（{kind}），"
+                          f"已取回点击那次响应的 {len(body):,} 字节")
+                    return dest
+    except Exception as exc:
+        # Seen on AIP's CDN: "Content unavailable. Resource was not cached".
+        # Not a failure yet -- the stream below still has its turn.
+        print(f"  ↪ 点击那次的响应体取不到（{str(exc)[:70]}）")
+        if not kind or kind == 'text/html':
+            return ''
+    return await download_via_cdp_stream(ws_url, now or target_url,
+                                         download_dir)
 
 
 async def download_via_cdp_stream(ws_url: str, url: str, dest_dir: str,
