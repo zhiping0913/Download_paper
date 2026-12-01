@@ -1011,6 +1011,31 @@ def _content_length(resp: dict) -> int:
     return -1
 
 
+def _is_target_response(rid: str, entry: dict, url: str,
+                        main_frame: str = '') -> bool:
+    """True when *entry* answers the navigation to *url*, redirects included.
+
+    ⚠️ URL equality alone is not the test. Measured on Optica: a navigation
+    to viewmedia.cfm gets a 202 script check, reloads itself, and is
+    redirected to getimagev2.cfm -- so the image (200, image/jpeg, complete)
+    was in the capture under a URL nobody asked for, and the loop sat out its
+    whole budget beside it.
+
+    A main-frame navigation is recognised by Chrome's own ids: its requestId
+    *is* its loaderId, and a page's main frame id is its target id (an
+    iframe's navigation shares the first property but not the second).
+    """
+    if (entry.get("url") or '') == url:
+        return True
+    return bool(main_frame and entry.get("frameId") == main_frame
+                and rid == entry.get("loaderId"))
+
+
+def _is_page_mime(mime: str) -> bool:
+    return (mime or '').lower().startswith(
+        ('text/html', 'application/xhtml', 'text/xml', 'application/xml'))
+
+
 def _record_cdp_event(sink: dict, msg: dict) -> None:
     """Note one ``Network.responseReceived`` event, keyed by requestId.
 
@@ -2154,14 +2179,14 @@ async def bypass_cloudflare_cdp(
                     # "dictionary changed size during iteration", which
                     # surfaces as "CDP 连接异常" and loses the file.
                     for _rid, _e in list((result.get("responses") or {}).items()):
-                        if (_e.get("url") or '') != url:
+                        if not _is_target_response(
+                                _rid, _e, url,
+                                _current_ws_url.rstrip("/").split("/")[-1]):
                             continue
                         if _e.get("status") not in (200, 206):
                             continue
                         _m = (_e.get("mimeType") or '').lower()
-                        if _m and not _m.startswith(
-                                ('text/html', 'application/xhtml', 'text/xml',
-                                 'application/xml')):
+                        if _m and not _is_page_mime(_m):
                             # ⚠️ Pull this body *now*, explicitly. The generic
                             # harvest only fetches responses Chrome typed as
                             # "Document", and a navigated-to video is not one
@@ -2172,7 +2197,10 @@ async def bypass_cloudflare_cdp(
                             # "挑战已通过，但未检测到下载文件" for a file it
                             # was holding.
                             _len = _e.get("length", -1)
-                            if 0 <= _len > _CAPTURE_BODY_MAX_BYTES:
+                            # No Content-Length (Optica sends none): the
+                            # transferred size is the next best answer.
+                            if max(_len, _e.get("encodedLength") or 0
+                                   ) > _CAPTURE_BODY_MAX_BYTES:
                                 # Too big to base64 over the socket; leave it
                                 # to the download watcher.
                                 continue
@@ -2716,6 +2744,11 @@ async def bypass_cloudflare_cdp(
                 # 完全不同。报成挑战未通过会把人引去查反爬。
                 print(f"  ⏰  {timeout_s}s 内渲染进程始终不答 Runtime.evaluate"
                       f"（不是挑战未通过；捕获到的响应仍照常交回）")
+            elif pdf_mode and not is_challenge:
+                # Nothing on the page says "challenge"; do not send the
+                # reader looking for one.
+                print(f"  ⏰  {timeout_s}s 内没有拿到文件，页面上也没有验证框"
+                      f"（title={title[:40]!r}, body={len(body_text)} 字）")
             else:
                 print(f"  ⏰  Cloudflare 挑战未在 {timeout_s}s 内通过")
             # Harvest even on timeout: a page that never satisfied the pass
@@ -3472,6 +3505,16 @@ async def open_url_in_fresh_chrome(url: str, *, expected_doi: str = '',
         if html:
             session.result = dict(session.result or {}, html=html)
 
+    # A complete response already in the capture is the file: nothing to wait
+    # for, and no second request that a script check might answer with a page.
+    if pdf_mode and download_dir and not (session.result or {}).get('downloaded_file'):
+        landed = _save_captured_body(session.result or {}, url, download_dir,
+                                     finished_only=True)
+        if landed:
+            print(f"  ✓ 浏览器把它显示出来了，已从捕获取回字节: {landed}")
+            session.result = dict(session.result or {},
+                                  success=True, downloaded_file=landed)
+
     # The challenge flow reports the file it saw appear; when it did not (it
     # only watches for *new* files), fall back to whatever is in the
     # directory. It is created empty per attempt, so anything there is ours.
@@ -3497,7 +3540,8 @@ async def open_url_in_fresh_chrome(url: str, *, expected_doi: str = '',
     # renders instead of downloading, so no download event can ever fire.
     if pdf_mode and download_dir and not (session.result or {}).get('downloaded_file'):
         landed = await download_via_cdp_stream(
-            (session.result or {}).get('ws_url') or '', url, download_dir)
+            (session.result or {}).get('ws_url') or '',
+            _landed_file_url(session.result or {}, url), download_dir)
         if landed:
             session.result = dict(session.result or {},
                                   success=True, downloaded_file=landed)
@@ -3511,19 +3555,42 @@ async def open_url_in_fresh_chrome(url: str, *, expected_doi: str = '',
     return session
 
 
-def _save_captured_body(result: dict, url: str, download_dir: str) -> str:
+def _landed_file_url(result: dict, url: str) -> str:
+    """Where the navigation to *url* ended up, if that is a file; else *url*.
+
+    Asking for *url* again can be answered with another script check (a page)
+    while the file itself is one redirect further on.
+    """
+    main_frame = result.get('target_id') or ''
+    landed = url
+    for rid, entry in (result.get('responses') or {}).items():
+        if (entry.get('status') in (200, 206)
+                and entry.get('mimeType')
+                and not _is_page_mime(entry['mimeType'])
+                and _is_target_response(rid, entry, url, main_frame)):
+            landed = entry.get('url') or landed
+    return landed
+
+
+def _save_captured_body(result: dict, url: str, download_dir: str,
+                        finished_only: bool = False) -> str:
     """Write the captured body of *url* into *download_dir*; '' if absent.
 
-    Matches on the URL and takes the largest body, the same rule
+    ``finished_only`` accepts only a response Chrome reported as fully loaded.
+
+    Matches on the navigation and takes the largest body, the same rule
     ``pick_raw_article_html``/``captured_api_entry`` use: a protected host can
     answer the same URL twice (before and after its bot check) and the short
     one is the interstitial.
     """
     best = b''
-    for entry in (result.get('responses') or {}).values():
-        if (entry.get('url') or '') != url:
+    main_frame = result.get('target_id') or ''
+    for rid, entry in (result.get('responses') or {}).items():
+        if not _is_target_response(rid, entry, url, main_frame):
             continue
         if entry.get('status') not in (200, 206):
+            continue
+        if finished_only and not entry.get('finished'):
             continue
         # ⚠️ A challenge page answers 200 at the file's own URL. Saving it
         # would report success and leave a .pdf that is really a web page --
@@ -3539,6 +3606,8 @@ def _save_captured_body(result: dict, url: str, download_dir: str) -> str:
             continue          # a page, not the file we came for
         if entry.get('partial'):
             continue          # one range of the file, not the file
+        if _is_page_mime(entry.get('mimeType')):
+            continue
         declared = entry.get('length', -1)
         if raw is not None and 0 <= declared != len(raw):
             # requests does not verify Content-Length and neither does CDP;

@@ -1034,6 +1034,22 @@ metadata.json 可能对同一篇论文给出不同的标题**。J-STAGE 正是�
   读 socket 的地方，它会把新事件写进同一个字典 → `dictionary changed size during
   iteration`，被外层吞成一句「CDP 连接异常」。遍历快照
 
+#### ❌ 图片明明显示出来了，fresh 层却等满超时（用户报告，Optica）
+
+- 📌 病根是判据要求「响应 URL == 请求的 URL」。实测 `viewmedia.cfm` 先回一张 **202** 的
+  JS 校验页（`checkjs.cfm`），自动重载后被重定向到 `getimagev2.cfm` —— 图片字节早已完整
+  在捕获里，只是 URL 不同。于是每张图白等 `DP_CLOUDFLARE_TIMEOUT`，再**重新请求**一次原
+  URL 取流；那次若又拿到校验页就整张失败，字节丢弃
+- ✅ `_is_target_response()`：URL 相同，**或**是主框架导航的响应（`requestId == loaderId`
+  且 `frameId` 等于 target id；iframe 只满足前一半）。捕获里已有完整字节就直接落盘，
+  不再发第二次请求；取流兜底改用重定向后的地址
+- 📌 页面上没有验证框时，超时不再说成 "Cloudflare 挑战未通过"
+- ✅ 实测（空 profile）：`oe-25-10-11556` 图 1 213,357 字节、`oe-25-12-13481` 图 2
+  2,437,929 字节，两张合计 19 秒。回归（三类都只走 fresh）：IOP 7 图 + mp4 1,140,156 字节、
+  AIP 4 图 + 补充材料 PDF
+- ⚠️ 视频仍要等满超时才取流（捕获里只有 206 分片）。Optica 被限流时拿回的是真网页，
+  这条修复救不了
+
 ### `DP_FETCH_SUPPLEMENT` 曾经不生效（两条没看阶梯的路）
 
 设 `fresh` 却仍从 request 开始，因为补充材料下载有**四条路，只有两条看了阶梯**：
