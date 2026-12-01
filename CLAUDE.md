@@ -1973,7 +1973,7 @@ Windows 拒绝任何超过 **MAX_PATH(260)** 的路径，且报的是
   这篇正文里出现 2 次，又比落地页大（97,393 vs 55,834），就被当成了文章 —— 找不到页面、没有 articleId、
   没有 PDF，md 只有 22 行。现在 `absorb_cdp` 要求 `type == 'Document'`，其余归 API 捕获，IEEE 正文顺带可复用。
   ✅ 该篇 355 行 / 7 图 / PDF / 补充材料；IEEE ACCESS、SD、APS 各一篇正常
-- ⚠️ 已知未处理：IEEE 的 `/references` 接口一次只回 30 条（两篇实测：Crossref 51 / 40 条，页面都只取到 30）
+- IEEE 的 `/references` 不带参数只回前 30 条，所以请求 `?start=1&count=1000`；带分页参数的请求不复用捕获（捕获只比路径，页面自己那次可能只有第一页）
 
 ### `block_mathjax` 已整个删除
 

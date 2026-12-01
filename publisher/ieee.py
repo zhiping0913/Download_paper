@@ -113,7 +113,8 @@ class IEEEHandler(PublisherHandler):
 
     # REST endpoints, formatted with the numeric article id.
     REST_BODY = '/rest/document/{aid}/?logAccess=true'
-    REST_REFERENCES = '/rest/document/{aid}/references'
+    # Without start/count the endpoint answers with the first 30 only.
+    REST_REFERENCES = '/rest/document/{aid}/references?start=1&count=1000'
     REST_MULTIMEDIA = '/rest/document/{aid}/multimedia'
     REST_FOOTNOTES = '/rest/document/{aid}/footnotes'
 
@@ -267,8 +268,11 @@ class IEEEHandler(PublisherHandler):
         # similar; references, multimedia and footnotes never appear, so those
         # still take the request below. Path-matched, because the captured URL
         # carries the page's query string rather than ours.
-        _path = urlsplit(url).path
-        cached = self.captured_api(_path)
+        # ⚠️ A paged request is never served from the capture: the match ignores
+        # the query, and the page's own call holds just its first page.
+        _parts = urlsplit(url)
+        cached = ('' if 'count=' in _parts.query
+                  else self.captured_api(_parts.path))
         if cached:
             print(f"  ♻️  复用预载捕获 {url.replace(self.IEEE_BASE, '')}"
                   f"（{len(cached):,} 字符，未重复请求）")
