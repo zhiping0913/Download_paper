@@ -30,6 +30,7 @@
 10.1063/1.3152994   #Publisher's Note (errata), bullet list with inline mathFormula
 10.1063/5.0083990   #h3,h4,h5,h6 section-title with formula, figure, mathFormula, table with formula
 10.1063/5.0294656   #section-title, figure, mathFormula, table, multiple algorithm diagrams not in figure block, nested list
+10.1063/9780735423916_003   #book-chapter, table, figure, list
 10.1063/1.1897563   #physics today. mathFormula, figure, BlockText
 
 ## iop
@@ -140,7 +141,8 @@
 10.2184/lsj.51.5_337
 
 ## Taylor & Francis
-
+10.1080/00268976.2026.2756513   #graphical abstract, table, figure, formula, Supplemental (figshare)
+10.1080/00268976.2020.1802525   #graphical abstract, figure, formula, Supplemental (figshare)
 
 ## uchicago
 10.1086/429523   #figure, table with note, footnote, supplemental
