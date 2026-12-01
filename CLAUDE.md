@@ -200,6 +200,12 @@ https://spj.science.org/doi/10.1016/j.csbj.2024.11.030
   `paper.pdf` **1.24 MB**、md **731 行**、4 张图落盘；`metadata.json` 的 journal
   改后是 *Computational and Structural Biotechnology Journal*
 
+📌 **现在是通用规则，不再逐家挪顺序**：`detect_publisher_from_url` 先判「去掉 DOI 之后的 URL」，
+答得出来就用它，答不出来（`doi.org`、裸 DOI）才看前缀。用户报告 `10.1093/bjps/axy060`：BJPS 从 OUP 搬到
+UChicago、前缀没变，落地在 `journals.uchicago.edu/doi/10.1093/…`，却走了 OUPHandler。
+✅ 改后 UChicagoHandler，md 560 行 / 12 图 / 23 个独立公式 / PDF；本仓示例与文档里 1230 个 URL/DOI
+新旧对照，只有这篇的两个 URL 变了
+
 ### ⚠️ 未解决：框打勾了、clearance 到手了，页面有时就是不往下走
 
 - 📌 实测产线（`FRESH_PROFILE=1`）：点击 → `✓ Turnstile 验证已通过（iframe 消失）`

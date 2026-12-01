@@ -46,6 +46,18 @@ def detect_publisher_from_url(url: str) -> str:
     """
     url_lower = url.lower()
 
+    # ⚠️ Where the article lives outranks whose DOI it carries. A journal that
+    # moves keeps its old prefix: 10.1093/bjps/axy060 (an OUP prefix) lands on
+    # journals.uchicago.edu/doi/10.1093/bjps/axy060. So judge the URL without
+    # its DOI first; doi.org links and bare DOIs say nothing there and fall
+    # through to the prefixes below.
+    doi_at = re.search(r'/10\.\d{4,9}/', url_lower)
+    if doi_at:
+        by_host = detect_publisher_from_url(url_lower[:doi_at.start()])
+        # 'aps' can come from the loose 'prl'/'pra' substrings at the bottom.
+        if by_host != 'unknown' and (by_host != 'aps' or 'aps.org' in url_lower):
+            return by_host
+
     # J-STAGE (Japanese society journals). ⚠️ Domain only, never by DOI
     # prefix: J-STAGE hosts hundreds of societies, each with its own prefix
     # (10.2184 for Rev. Laser Eng., others elsewhere), so a prefix list would
