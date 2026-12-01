@@ -1968,6 +1968,13 @@ Windows 拒绝任何超过 **MAX_PATH(260)** 的路径，且报的是
   `<style id="MJX-CHTML-styles">` 里全是同名 CSS 选择器，按子串数会得到「29 处」
   而元素其实只有 1 处；这个误判本仓踩过一次
 
+- ❌ **预载捕获曾只按 mime 判"文档"，不看请求类型**（用户报告 `10.1109/tvcg.2009.28`）：IEEE 的
+  REST 正文是 XHR，却以 `text/html` 响应，于是混进文档池。多数文章的正文里没有自己的 DOI，不会被选中；
+  这篇正文里出现 2 次，又比落地页大（97,393 vs 55,834），就被当成了文章 —— 找不到页面、没有 articleId、
+  没有 PDF，md 只有 22 行。现在 `absorb_cdp` 要求 `type == 'Document'`，其余归 API 捕获，IEEE 正文顺带可复用。
+  ✅ 该篇 355 行 / 7 图 / PDF / 补充材料；IEEE ACCESS、SD、APS 各一篇正常
+- ⚠️ 已知未处理：IEEE 的 `/references` 接口一次只回 30 条（两篇实测：Crossref 51 / 40 条，页面都只取到 30）
+
 ### `block_mathjax` 已整个删除
 
 用 `page.route` + `route.abort()` 掐掉 MathJax 脚本，是**页面内干预**——被中止的

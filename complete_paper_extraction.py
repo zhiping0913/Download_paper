@@ -468,12 +468,17 @@ class PageCapture:
             body = entry.get('body')
             if not body:
                 continue
-            if 'html' in (entry.get('mimeType') or '').lower():
+            # ⚠️ The request type, not only the mime type: IEEE serves its REST
+            # body (an XHR) as text/html. On 10.1109/tvcg.2009.28 that body
+            # quotes the paper's DOI and outweighs the landing page, so it was
+            # picked as the article -- no page, no articleId, no PDF.
+            is_document = (entry.get('type') or 'Document') == 'Document'
+            if is_document and 'html' in (entry.get('mimeType') or '').lower():
                 self.documents.append(body)
                 self.documents_meta.append(
                     {'body': body, 'loaderId': entry.get('loaderId') or '',
                      'url': entry.get('url') or ''})
-            elif (entry.get('type') or '') != 'Document':
+            elif not is_document:
                 self.api[f"cdp:{len(self.api)}"] = entry
 
     # -- results ------------------------------------------------------
