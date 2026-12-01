@@ -217,6 +217,16 @@ UChicago、前缀没变，落地在 `journals.uchicago.edu/doi/10.1093/…`，�
 - 📌 **卡住时产出不受影响**：捕获照常落盘，Fallback 之后照常提取；普通 profile 跑
   同一篇是预载一次通过、md 600 行、10 图
 
+## `ALL_PROXY=socks://…`（桌面终端导出的代理写法）
+
+❌ 用户报告 Crossref 失败：`Unable to determine SOCKS version from socks://127.0.0.1:11081/`。GNOME 桌面终端
+导出的就是 `socks://`，Chrome 认、urllib3 不认，于是**所有** requests 请求（Crossref、图片、补充材料）全失败。
+
+- 📌 `core.utilities.requests_proxies(url)` 归一成 `socks5h://`，每个 `requests` 调用都传它（新增调用也要传）
+- ⚠️ 不写回 `os.environ`：起的 Chrome 会继承环境，不认 `socks5h`。必须按 http/https 给键，不能给 `all` ——
+  requests 在重定向时会重读环境，把缺的那个键又补成 `socks://`
+- 依赖 PySocks（`requests[socks]`）
+
 ## 目录名怎么清洗（`_clean_title_for_directory`）
 
 `{year}--{title}`，标题取 `metadata['_dir_title'] or metadata['title'] or crossref title`。

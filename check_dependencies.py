@@ -114,6 +114,7 @@ def check_python_packages(c: Checker):
         "pypandoc": "pypandoc",
         "magic_compat": "MIME detector",
         "requests": "requests",
+        "socks": "PySocks",
     }
 
     for import_name, pkg_name in packages.items():
@@ -174,6 +175,7 @@ def check_network(c: Checker):
 
     try:
         import requests
+        from core.utilities import requests_proxies
     except ImportError:
         c.log_fail("requests not available, skipping network checks")
         return
@@ -190,7 +192,8 @@ def check_network(c: Checker):
 
     for name, url in endpoints.items():
         try:
-            resp = session.get(url, timeout=15, allow_redirects=True)
+            resp = session.get(url, timeout=15, allow_redirects=True,
+                               proxies=requests_proxies(url))
             # DOI resolver often returns 403 to non-browser user-agents; it
             # still resolves correctly inside Playwright's browser context.
             if resp.status_code < 500 or (name == "DOI resolver" and resp.status_code == 403):

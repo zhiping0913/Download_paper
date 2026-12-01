@@ -58,6 +58,7 @@ export DP_FETCH_FIGURE=tab                             #           图片
 export DP_FETCH_SUPPLEMENT=tab                         #           补充材料
 export DP_FETCH_API=tab                                #           API / 页面（如 IOP 的 /data）
 export DP_HTTP_FIRST=1                                 # 旧开关：0 = 跳过 request 这一层
+# 裸 HTTP 请求跟随系统代理变量；桌面终端导出的 ALL_PROXY=socks://… 会自动按 socks5h:// 处理（需 PySocks）
 
 # profile（见下节「程序怎么用你的 Chrome profile」）
 export CHROME_PROFILE_ROOT=/tmp/dp_profiles_ab12cd     # 抓取 profile 的根目录（可选）

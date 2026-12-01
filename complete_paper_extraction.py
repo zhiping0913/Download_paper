@@ -73,6 +73,7 @@ from core.utilities import (
     env_seconds,
     evaluate_with_timeout,
     fetch_ladder,
+    requests_proxies,
     fresh_chrome_enabled,
     http_asset_headers,
     inpage_abort_ms,
@@ -3355,6 +3356,7 @@ def _http_download_to(url: str, dest: Path, referer: str = None,
     try:
         with requests.get(url, headers=_http_asset_headers(referer),
                           cookies=cookies or None,
+                          proxies=requests_proxies(url),
                           timeout=(15, timeout), stream=True,
                           allow_redirects=True) as r:
             if r.status_code >= 400:

@@ -48,6 +48,7 @@ from core.utilities import (
     captured_api_entry,
     evaluate_with_timeout,
     http_asset_headers,
+    requests_proxies,
 )
 from html_to_md_converter import cleanup_markdown, convert_html_to_markdown
 from publisher.base import PublisherHandler
@@ -647,6 +648,7 @@ class IPhyHandler(PublisherHandler):
         try:
             resp = requests.head(
                 url, timeout=(15, 20), allow_redirects=True,
+                proxies=requests_proxies(url),
                 headers=http_asset_headers(getattr(self, '_landing_url', '') or None))
             declared = int(resp.headers.get('Content-Length') or 0)
         except (requests.RequestException, ValueError, OSError) as exc:

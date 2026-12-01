@@ -1054,6 +1054,36 @@ async def fetch_html_via_ladder(url: str, *, kind: str = 'api', page=None,
 # API Functions
 # ============================================================================
 
+def requests_proxies(url: str):
+    """``proxies=`` for a ``requests`` call, with ``socks://`` made usable.
+
+    A GNOME desktop terminal exports its SOCKS setting as
+    ``ALL_PROXY=socks://host:port/``. Chrome and curl accept that spelling;
+    urllib3 raises "Unable to determine SOCKS version", so every plain HTTP
+    request of the run failed. It means SOCKS5 there, and ``socks5h`` leaves
+    name resolution to the proxy, as Chrome does.
+
+    ⚠️ Passed per call rather than written back into ``os.environ``: the
+    Chrome we spawn inherits the environment and does not know ``socks5h``.
+    ⚠️ Keyed by scheme, not 'all': requests re-reads the environment on a
+    redirect and fills in whichever of http/https is missing.
+
+    None (= let requests decide) when there is nothing to rewrite.
+    """
+    env = requests.utils.get_environ_proxies(url)
+    fixed = {}
+    changed = False
+    for scheme in ('http', 'https'):
+        proxy = env.get(scheme) or env.get('all')
+        if not proxy:
+            continue
+        if proxy.lower().startswith('socks://'):
+            proxy = 'socks5h://' + proxy[len('socks://'):]
+            changed = True
+        fixed[scheme] = proxy
+    return fixed if changed else None
+
+
 def fetch_semanticscholar(doi: str) -> dict:
     """Fetch paper metadata from Semantic Scholar API"""
     s2_fields = 'title,year,venue,authors'
@@ -1062,6 +1092,7 @@ def fetch_semanticscholar(doi: str) -> dict:
             f"{S2_API_URL}{doi}",
             params={'fields': s2_fields},
             headers=HEADERS,
+            proxies=requests_proxies(S2_API_URL),
             timeout=15
         )
         if s2_res.status_code == 200:
@@ -1093,7 +1124,8 @@ def fetch_crossref(doi: str) -> dict:
     """
     try:
         url = f"{CROSSREF_API_URL}/{doi}"
-        response = requests.get(url, headers=HEADERS, timeout=15)
+        response = requests.get(url, headers=HEADERS, timeout=15,
+                                proxies=requests_proxies(url))
 
         if response.status_code == 200:
             data = response.json()
