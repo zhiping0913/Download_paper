@@ -7,7 +7,7 @@ pass.
 """
 
 import re
-from urllib.parse import unquote
+from urllib.parse import unquote, urljoin
 
 from bs4 import BeautifulSoup, NavigableString
 from playwright.async_api import async_playwright
@@ -114,7 +114,10 @@ class AIPHandler(PublisherHandler):
             'author_with_affiliations': meta.get('author_with_affiliations', []),
             'corresponding_author_emails': [],
             'abstract': abstract,
-            'journal': meta.get('journal') or 'AIP Publishing',
+            # A chapter's page does not name its book in a meta tag; empty
+            # lets the workflow take the book title from Crossref.
+            'journal': meta.get('journal') or (
+                '' if self.BOOK_CHAPTER_MARK in html_content else 'AIP Publishing'),
             'publication_date': meta.get('publication_date'),
             'doi': meta.get('doi') or self.doi,
             'volume': meta.get('volume'),
@@ -350,7 +353,7 @@ class AIPHandler(PublisherHandler):
         import pypandoc
         table_html = str(table)
         md = pypandoc.convert_text(table_html, writer, format='html', extra_args=['--wrap=none'])
-        md = (normalize_gfm_math(md) if writer == "gfm" else md).strip()
+        md = (normalize_gfm_math(md) if writer == "gfm" else md).strip('\n')  # leading spaces align the header
 
         # Restore LaTeX placeholders
         for idx, latex in enumerate(formulas):
@@ -895,6 +898,39 @@ class AIPHandler(PublisherHandler):
                 references.append(re.sub(r'\s+', ' ', ref_md).strip())
         return references
 
+    BOOK_CHAPTER_MARK = 'widget-BookSectionsText'
+
+    @classmethod
+    def _normalize_book_chapter(cls, soup) -> None:
+        """Give a book chapter's body the markers the article walk looks for.
+
+        Same Silverchair content, different wrapper: div.content-section with
+        a data-statsid instead of div.article-section-wrapper with an id, and
+        h2/h3 without data-section-title (10.1063/9780735423916_009). No-op on
+        journal pages, which have no BookSectionsText widget.
+        """
+        for body in soup.select(f'div.{cls.BOOK_CHAPTER_MARK}'):
+            for heading in body.select('h2.jumplink-heading, h3.jumplink-heading'):
+                heading['data-section-title'] = heading.get_text(' ', strip=True)
+            for block in body.select('div.content-section[data-statsid]'):
+                if block.select_one('.copyright-statement'):
+                    continue
+                block['class'] = block['class'] + ['article-section-wrapper']
+                block['id'] = block['data-statsid']
+            # Cross-references are href="javascript:;" -- dead in a .md file.
+            # Author-year citations are words of the sentence, so they keep
+            # their text; numeric ones are left to become [N].
+            for a_tag in body.select('a[href^="javascript:"]'):
+                if not ('xref-bibr' in (a_tag.get('class') or [])
+                        and re.fullmatch(r'[\d\s,–-]+', a_tag.get_text())):
+                    a_tag.unwrap()
+            # The credit / sub-panel line sits beside the caption, not in it.
+            for attrib in body.select('div.fig-section .attrib'):
+                caption = attrib.find_parent('div', class_='fig-section'
+                                             ).select_one('.caption')
+                if caption is not None and caption not in attrib.parents:
+                    caption.append(attrib.extract())
+
     @classmethod
     def extract_article_text_from_html(cls, html_content: str):
         """Extract AIP article text, returning (abstract_md, body_md).
@@ -916,6 +952,7 @@ class AIPHandler(PublisherHandler):
             abstract_md = dek.get_text(' ', strip=True) if dek is not None else ''
             return abstract_md, "\n".join(pt_parts).strip()
 
+        cls._normalize_book_chapter(soup)
         cls._inline_images(soup, rewrite=True)
         abstract_parts = []
         body_parts = []
@@ -1597,6 +1634,12 @@ class AIPHandler(PublisherHandler):
             supp_urls = []
             supp_descriptions = {}
             if fulltext_html:
+                if not pdf_url and self.BOOK_CHAPTER_MARK in fulltext_html:
+                    # No citation_pdf_url on a chapter; the toolbar has it.
+                    link = BeautifulSoup(fulltext_html, 'html.parser').select_one(
+                        'a.section-pdfLink[href]')
+                    if link is not None:
+                        pdf_url = urljoin('https://pubs.aip.org/', link['href'])
                 figure_urls = self.extract_figures_from_html(fulltext_html)
                 supp_urls, supp_descriptions = self._extract_supplemental_links_from_html(
                     fulltext_html, doi=self.doi or doi)
@@ -1713,8 +1756,9 @@ class AIPHandler(PublisherHandler):
             figure_filenames = kwargs['figure_filenames']
             for fig_num, filename in sorted(figure_filenames.items(), key=lambda x: int(x[0])):
                 body_md = re.sub(
-                    rf'(\*\*FIG\.\s*{re.escape(fig_num)}\.\*\*[^\n]*)',
-                    rf'\1\n\n![FIG. {fig_num}.]({filename})',
+                    # Book chapters print "FIG. 9.1", with no closing dot.
+                    rf'(\*\*FIG\.\s*((?:\d+\.)?{re.escape(fig_num)}\.?)\*\*[^\n]*)',
+                    rf'\1\n\n![FIG. \2]({filename})',
                     body_md,
                 )
 

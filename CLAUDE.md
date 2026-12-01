@@ -1261,6 +1261,22 @@ AIP `10.1063/5.0321661` 六个 7–10 MB 的视频，本仓还见过 200+ MB 的
 - ✅ 实测 `10.1063/5.0326077`：12 张图的图注全部回来，`**FIG. 1.** Two-dimensional
   schematic of a surface plasmon-based ICR-DLA…`，FIG. 3 的 `$H_{y}$` 正常
 
+### AIP 的书籍章节（`pubs.aip.org/books/…/chapter/…`）
+
+同样是 Silverchair 的内容标记，只是外层不同，所以 `_normalize_book_chapter()` 先把章节改成期刊页
+的形状，正文遍历一行没改：`div.widget-BookSectionsText` 里的 `div.content-section[data-statsid]`
+补上 `article-section-wrapper` 类和 id，h2/h3 补 `data-section-title`。期刊页没有这个 widget，是空操作。
+
+- 交叉引用全是 `href="javascript:;"`，只留文字（数字引文仍走 `[N]`）；图的署名/分图说明在
+  `.attrib`，不在 `.caption` 里，要并进去
+- 没有 `citation_pdf_url`，取工具栏的 `a.section-pdfLink`；页面 meta 不印书名，journal 留空由 Crossref 补
+- 图号是 "FIG. 9.1"（无句点），插图的正则两种都认
+- ❌ 顺带修掉（期刊也受益）：表格 `.strip()` 吃掉表头的前导空格，pandoc simple 表格靠它对齐列
+- ✅ 实测 `10.1063/9780735423916_009`：md 618 行、11 图、4 表、10 个独立公式、137 条参考文献、PDF 1.25 MB；
+  期刊 `10.1063/5.0326077` 改前改后正文只差那一行表头
+- ⚠️ 这一章的原始响应正文里**没有 `<ul>`/`<ol>`**，列举都写在句子里（"(i)…(ii)…"），所以章节里的列表
+  走的是期刊那条路，没有真实样本验证过
+
 ### Physics Today 是另一套 CMS（`physicstoday.aip.org`，同在 AIPHandler 里）
 
 ❌ **同一个出版商、不同的 CMS，于是产出一个空壳而且不报错**：Physics Today 跑在
