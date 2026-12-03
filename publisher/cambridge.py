@@ -477,7 +477,8 @@ class CambridgeHandler(PublisherHandler):
                                         caption) if p).strip()
                         if head:
                             body_parts.extend([head, ""])
-                        thumb = table_wrap.find('div', class_='figure-thumb')
+                        thumb = table_wrap.find(
+                            'div', class_=['figure-thumb', 'table-thumb'])
                         img = (thumb.find('img', class_='aop-lazy-load-image')
                                if thumb else None)
                         img_url = cls._cambridge_img_url(img) if img else ''
@@ -516,8 +517,15 @@ class CambridgeHandler(PublisherHandler):
                     if fig_thumb:
                         img = fig_thumb.find('img', class_='aop-lazy-load-image')
                         if img:
+                            # ⚠️ data-img-name is absent on some articles
+                            # (10.1017/S0022377826102499): the caption's own
+                            # label names it then, in the "Figure N." form
+                            # convert_to_markdown swaps for the local file.
                             img_name = img.get('data-img-name', '')
-                            img_src = img.get('data-src') or img.get('data-original-image') or ''
+                            if not img_name and fig_ada:
+                                lab = fig_ada.find('span', class_='label')
+                                img_name = lab.get_text(' ', strip=True) if lab else ''
+                            img_src = cls._cambridge_img_url(img)
                             if img_src and img_name:
                                 body_parts.extend([f"![{img_name}]({img_src})", ""])
 
@@ -917,7 +925,10 @@ class CambridgeHandler(PublisherHandler):
         # of the key, so tab_1 and fig_1 would fight over the same slot.
         tab_num = len(figures)
         for wrap in soup.select('div.table-wrap-ada, div.table-wrap'):
-            thumb = wrap.find('div', class_='figure-thumb')
+            # ⚠️ 'table-thumb' as well: 10.1017/S0022377826102499 wraps the
+            # table image in it, and only 'figure-thumb' was looked for -- the
+            # table was neither downloaded nor shown.
+            thumb = wrap.find('div', class_=['figure-thumb', 'table-thumb'])
             img = thumb.find('img', class_='aop-lazy-load-image') if thumb else None
             if img is None:
                 continue
@@ -1093,13 +1104,23 @@ class CambridgeHandler(PublisherHandler):
         """Return metadata from HTML meta tags and DOM."""
         # The captured server response, not the rendered DOM: Cambridge is
         # in RAW_HTML_PUBLISHERS and everything read here is server rendered.
-        html_content = await self.get_page_html(page) if page is not None else ''
+        html_content = await self.get_page_html(page)
 
         meta = self._extract_metadata_from_html_meta(html_content)
         author_entries = self._extract_authors_from_html(html_content)
         emails = self._extract_corresponding_emails(html_content)
 
-        abstract = meta.get('abstract', '')
+        # The rendered abstract first, the meta second. ⚠️ citation_abstract is
+        # plain text, so a formula in it is lost (the 1971 JPP corrigendum
+        # kept "Equation (72) should be as follows:" and dropped the equation
+        # image); on old items with no abstract at all it is not even text but
+        # the URL of the first-page preview image, which the md then printed
+        # as the abstract (772 of 858 archived JPP items). Same priority MDPI
+        # had reversed.
+        abstract = self.extract_main_abstract_from_html(html_content)
+        meta_abstract = (meta.get('abstract') or '').strip()
+        if not abstract and meta_abstract and not self._is_bare_url(meta_abstract):
+            abstract = meta_abstract
         if not abstract and html_content:
             try:
                 abstract_md, _ = self.extract_article_text_from_html(html_content)
@@ -1420,6 +1441,15 @@ class CambridgeHandler(PublisherHandler):
             if managed_context is not None:
                 self.page = None
 
+    @staticmethod
+    def _is_bare_url(text: str) -> bool:
+        return bool(re.fullmatch(r'(?:https?:)?//\S+', text.strip()))
+
+    #: Old items (book reviews, covers, indexes, pre-1990s articles) have no
+    #: HTML text at all: the page shows a scan of the first page, and the
+    #: text exists only in the PDF.
+    FIRST_PAGE_ONLY_MARK = '/resource/name/firstPage-'
+
     @classmethod
     def extract_main_abstract_from_html(cls, html_content: str) -> str:
         """Extract the main abstract as Markdown."""
@@ -1554,7 +1584,11 @@ class CambridgeHandler(PublisherHandler):
             "",
             "## Article Text",
             "",
-            body_md or "[Article text not found.]",
+            body_md or (
+                "[No HTML full text: Cambridge shows only a scan of the first page "
+                "for this item; the text is in paper.pdf.]"
+                if isinstance(body_source, str) and self.FIRST_PAGE_ONLY_MARK in body_source
+                else "[Article text not found.]"),
             "",
         ])
 

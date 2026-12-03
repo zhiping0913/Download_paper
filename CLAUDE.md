@@ -2383,6 +2383,14 @@ Navigator.prototype 上: function get webdriver() { [native code] }
 - ❌ **正文可以没有 `div.sec`**（用户报告 `10.1017/s0022377825000297`，特刊导言）：13 段 `<p>` 和一张表直接挂在
   `div.body` 下，而提取器只遍历 `div.sec`，md 里只剩致谢。现在 `div.body` 自己作为第一节（只读直接子元素、不取标题）。
   本机 3 份 Cambridge 存档都属此类（另两篇是 2020 年 JPP 的特刊导言），全部补回正文
+- ❌ **摘要先读页面渲染的那段，meta 次之**（`ingest_completed_20261127/body-too-short/cambridge` 858 篇离线修复时发现）：
+  `citation_abstract` 是纯文本，公式图会丢（1971 年 JPP 勘误只剩"Equation (72) should be as follows:"）；
+  而老条目（书评、封面、索引、早年文章）的 `citation_abstract` **是首页扫描图的 URL**，md 把它当摘要印了出来
+  （772/858）。现在 URL 不当摘要；这类只有首页扫描图的条目（`/resource/name/firstPage-`）md 里明说正文在 PDF 里
+- ❌ 表格图的容器也可能是 `div.table-thumb`；插图的 `<img>` 可能没有 `data-img-name`，此时用图注里的 label
+  （"Figure 4."）—— 两者以前都是「图下了/在页面上，md 里没有」
+- 📌 离线重渲染：`tools/rerender_cambridge_md.py --root DIR`，只重算 Abstract 与 Article Text 两段
+  （其余段落、主流程并入的 Crossref 参考文献原样保留），已下载的图换成本地文件名；不是 Cambridge 的页面跳过
 - 顺带：显示公式的 `span.tex-math` 也可能是 `\[ … \]`，以前被包成 `$$ \[ … \] $$`，现在剥掉
 
 - ⚠️ **同一个 URL 会答出两份不同的文档，而请求里看不出区别**。实测

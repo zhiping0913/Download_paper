@@ -428,6 +428,15 @@ handler 创建由 `get_publisher_handler()` 负责：
 - `arxiv` -> 带 `journal_prefix="arxiv"` 的 `APSHandler`
 - `unknown` -> 默认 `APSHandler`
 
+## 离线工具（`tools/`）
+
+不联网、只读产出目录里已有的 `html/`：
+
+| 脚本 | 用途 |
+|---|---|
+| `tools/render_captured_sciencedirect.py DIR` | 用别处抓来的 SD 原始响应 + body JSON 生成 `paper.md` |
+| `tools/rerender_cambridge_md.py --root ROOT`（或若干 DIR；`--dry-run`） | 按本地 `page_raw.html` 重算 Cambridge md 的 Abstract / Article Text 两段，其余段落不动；非 Cambridge 页面跳过 |
+
 ## 浏览器路径
 
 当前主流程有三条路径。
