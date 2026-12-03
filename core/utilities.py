@@ -484,7 +484,12 @@ _CHALLENGE_HTML_MARKERS = (
     'verify you are human', 'please verify', 'security check',
     'ddos protection', 'incident id', 'radware', 'perfdrive',
     'cf-browser-verification', 'cf-chl-bypass', 'cf-error-details',
-    '_cf_chl_opt', 'just a moment...', 'checking your browser before',
+    # ⚠️ Not 'checking your browser before': Cloudflare's current page is
+    # titled just "Checking your Browser&hellip;" and pads itself with ~616 KB
+    # of inline script, so it sits in the >100 KB branch and needs three hits
+    # -- with the old spelling it had two, and AIP's chapter page
+    # (10.1063/9780735423916_003) went to the handler as an "article".
+    '_cf_chl_opt', 'just a moment...', 'checking your browser',
     'cdn-cgi/challenge-platform/h/',   # the challenge HTML path, not /scripts/jsd/
     'turnstile', '正在进行安全验证', 'security verification',
     'enable javascript and cookies to continue',

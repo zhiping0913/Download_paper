@@ -1293,6 +1293,13 @@ AIP `10.1063/5.0321661` 六个 7–10 MB 的视频，本仓还见过 200+ MB 的
 - ⚠️ 这一章的原始响应正文里**没有 `<ul>`/`<ol>`**，列举都写在句子里（"(i)…(ii)…"），所以章节里的列表
   走的是期刊那条路，没有真实样本验证过
 
+- ❌ **用户报告章节又不行了（`10.1063/9780735423916_003`），两层原因，都不是章节解析坏了**：
+  ① 无头预检拿到 Cloudflare 新样式的挑战页（标题 `Checking your Browser…`、页面被 616 KB 内联脚本撑到 651 KB），
+  旧标记 `checking your browser before` 对不上，>100 KB 时只命中 2 个标记，于是被当成文章 → 产出 `AIP Article` 空壳。
+  标记改成 `checking your browser`（36 份存档零误判）；② 退到有头后落在 `chapter-abstract…?redirectedFrom=fulltext`
+  —— **没有权限**：系统 SOCKS 代理换到了另一家机构的隧道，Chrome 跟着系统代理走。同一本书 11 月 30 日成功的 `_009`
+  现在也一样。handler 现在会明说「跳到了摘要页、没有全文权限」，不再只写 "text not found"
+
 ### Physics Today 是另一套 CMS（`physicstoday.aip.org`，同在 AIPHandler 里）
 
 ❌ **同一个出版商、不同的 CMS，于是产出一个空壳而且不报错**：Physics Today 跑在

@@ -1612,6 +1612,20 @@ class AIPHandler(PublisherHandler):
         # Get the actual page URL for correct base_url resolution
         set_actual_base_url(self, page)
 
+        # ❌ Without entitlement Silverchair sends a chapter (or article) to
+        # its abstract page with ``?redirectedFrom=fulltext``. That used to
+        # end as a silent "[AIP article text not found.]" reported as
+        # success -- measured: the system SOCKS proxy had moved to a tunnel
+        # exiting from an institution without the book, and two chapters that
+        # had worked came back as 28-line shells. Say so; the cause is the
+        # network path, not the parser.
+        landed = (getattr(page, 'url', '') or getattr(self, '_landing_url', '')
+                  or '')
+        self._no_fulltext_access = 'redirectedFrom=fulltext' in landed
+        if self._no_fulltext_access:
+            print("  ⚠️  AIP 把全文请求跳到了摘要页（redirectedFrom=fulltext）："
+                  "这个会话没有全文权限 —— 检查出口 IP / 代理是否在订阅机构内")
+
         try:
             metadata = await self.extract_metadata(page)
             metadata['doi'] = doi
@@ -1767,7 +1781,10 @@ class AIPHandler(PublisherHandler):
             "",
             "## Article Text",
             "",
-            body_md or "[AIP article text not found.]",
+            body_md or ("[No full-text access: AIP redirected to the abstract page "
+                        "(redirectedFrom=fulltext).]"
+                        if getattr(self, '_no_fulltext_access', False)
+                        else "[AIP article text not found.]"),
             "",
         ])
 
