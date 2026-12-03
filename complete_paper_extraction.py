@@ -74,6 +74,7 @@ from core.utilities import (
     evaluate_with_timeout,
     fetch_ladder,
     requests_proxies,
+    looks_like_html_bytes,
     fresh_chrome_enabled,
     http_asset_headers,
     inpage_abort_ms,
@@ -2843,6 +2844,52 @@ async def download_supplemental_materials(
                 # be the bare ('tab', 'fresh'), so this branch -- and the
                 # project's stated rule that supplements go over plain HTTP
                 # first -- never ran unless someone set DP_FETCH_SUPPLEMENT.
+                def _enforce_cap() -> None:
+                    # The size cap, applied to what actually landed. There is
+                    # deliberately no pre-transfer check: a HEAD request is one
+                    # more request to a host that may be behind a bot check
+                    # (ACM answers it with a challenge page), and the size it
+                    # declares is not always the size on disk.
+                    nonlocal downloaded_count
+                    if not (downloaded_count > count_before
+                            and DP_SUPPLEMENTAL_MAX_BYTES > 0):
+                        return
+                    # The entry this iteration just added: every rung records
+                    # its saved name before incrementing the counter.
+                    saved_rel = next(
+                        (name for name in reversed(list(downloaded_descriptions))
+                         if name), '')
+                    saved_path = _rel_base / saved_rel if saved_rel else None
+                    if saved_path is None or not saved_path.is_file():
+                        return
+                    actual = saved_path.stat().st_size
+                    if actual > DP_SUPPLEMENTAL_MAX_BYTES:
+                        print(f"    ⏭️  丢弃：{_fmt_bytes(actual)} 超过上限 "
+                              f"{_fmt_bytes(DP_SUPPLEMENTAL_MAX_BYTES)}"
+                              f"（DP_SUPPLEMENTAL_MAX_BYTES）")
+                        try:
+                            saved_path.unlink()
+                        except OSError as exc:
+                            print(f"    ⚠️  删除失败: {exc}")
+                        downloaded_descriptions.pop(saved_rel, None)
+                        downloaded_count -= 1
+                        oversized.append(url)
+
+                # A streamed video (HLS behind an embedded player): yt-dlp or
+                # nothing -- every rung below would only get the player page.
+                if _is_stream_url(url):
+                    saved = await asyncio.to_thread(
+                        _download_stream_video, url, output_path, article_url)
+                    if saved is None:
+                        raise RuntimeError('流媒体视频下载失败')
+                    print(f"    ✓ 已保存: {saved.name} ({_fmt_bytes(saved.stat().st_size)}) [yt-dlp]")
+                    downloaded_count += 1
+                    downloaded_descriptions[_rel_saved_name(saved)] = (
+                        desc_value if desc_value else chapter_title)
+                    _enforce_cap()
+                    success = True
+                    break
+
                 supp_ladder = _fetch_ladder('supplement',
                                             default=('request', 'tab', 'fresh'))
                 _use_tab = 'tab' in supp_ladder
@@ -2858,6 +2905,9 @@ async def download_supplemental_materials(
                         downloaded_count += 1
                         saved_name = _rel_saved_name(output_path)
                         downloaded_descriptions[saved_name] = desc_value if desc_value else chapter_title
+                        # ⚠️ This break used to skip the size cap at the end
+                        # of the try block entirely.
+                        _enforce_cap()
                         success = True
                         break
 
@@ -3187,35 +3237,7 @@ async def download_supplemental_materials(
                         downloaded_descriptions[saved_name] = (
                             desc_value if desc_value else chapter_title)
 
-                # The size cap, applied to what actually landed. There is
-                # deliberately no pre-transfer check: a HEAD request is one
-                # more request to a host that may be behind a bot check (ACM
-                # answers it with a challenge page), and the size it declares
-                # is not always the size on disk. Downloading and then
-                # measuring is one fewer moving part, and the only cost is
-                # bandwidth for a file we were going to refuse.
-                if (downloaded_count > count_before
-                        and DP_SUPPLEMENTAL_MAX_BYTES > 0):
-                    # The entry this iteration just added: the counter moved,
-                    # and every rung records its saved name here before
-                    # incrementing it, so the newest key is this file.
-                    saved_rel = next(
-                        (name for name in reversed(list(downloaded_descriptions))
-                         if name), '')
-                    saved_path = _rel_base / saved_rel if saved_rel else None
-                    if saved_path is not None and saved_path.is_file():
-                        actual = saved_path.stat().st_size
-                        if actual > DP_SUPPLEMENTAL_MAX_BYTES:
-                            print(f"    ⏭️  丢弃：{_fmt_bytes(actual)} 超过上限 "
-                                  f"{_fmt_bytes(DP_SUPPLEMENTAL_MAX_BYTES)}"
-                                  f"（DP_SUPPLEMENTAL_MAX_BYTES）")
-                            try:
-                                saved_path.unlink()
-                            except OSError as exc:
-                                print(f"    ⚠️  删除失败: {exc}")
-                            downloaded_descriptions.pop(saved_rel, None)
-                            downloaded_count -= 1
-                            oversized.append(url)
+                _enforce_cap()
 
                 success = True  # 标记成功
                 break  # 跳出重试循环
@@ -3316,6 +3338,62 @@ def _fmt_bytes(size: int) -> str:
             return f"{size:.0f} {unit}" if unit in ('B', 'KB') else f"{size:.1f} {unit}"
         size /= 1024
     return f"{size:.1f} GB"
+
+
+#: Embedded players whose file is an HLS stream (an .m3u8 playlist of
+#: segments). No rung of the ladder can fetch these: request and tab get the
+#: player's web page, and the bytes only exist as hundreds of segments.
+#: Springer's ESM videos sit on movingimage's player (e.video-cdn.net/watch).
+_STREAM_URL_RE = re.compile(r'(?:\.m3u8(?:$|\?)|//e\.video-cdn\.net/watch\?)', re.I)
+
+
+def _is_stream_url(url: str) -> bool:
+    return bool(_STREAM_URL_RE.search(url or ''))
+
+
+def _download_stream_video(url: str, dest: Path, referer: str = None) -> Path | None:
+    """Fetch an HLS video with yt-dlp, muxed to mp4. The saved path, or None.
+
+    Supplements are the documented exception to "always through a browser",
+    and a stream needs a client that follows the playlist; yt-dlp is what the
+    user did by hand. ⚠️ The proxy is passed explicitly for the same reason
+    as ``requests_proxies``: a desktop ``ALL_PROXY=socks://`` is otherwise
+    unusable. Best quality: the player offers 288p-720p of the same video.
+    """
+    try:
+        import yt_dlp
+    except ImportError:
+        print("    ⚠️  需要 yt-dlp 才能下载流媒体视频（pip install yt-dlp），跳过")
+        return None
+    stem = dest.with_suffix('') if dest.suffix.lower() in ('.mp4', '.m3u8') else dest
+    opts = {
+        'outtmpl': str(stem) + '.%(ext)s',
+        'format': 'bv*+ba/b',
+        'merge_output_format': 'mp4',
+        'quiet': True, 'no_warnings': True, 'noprogress': True,
+        'noplaylist': True, 'overwrites': True,
+        'socket_timeout': 30, 'retries': 3, 'fragment_retries': 5,
+        'http_headers': {'Referer': referer} if referer else {},
+    }
+    proxies = requests_proxies(url) or {}
+    if proxies.get('https'):
+        opts['proxy'] = proxies['https']
+    try:
+        with yt_dlp.YoutubeDL(opts) as ydl:
+            info = ydl.extract_info(url, download=True)
+            path = Path(ydl.prepare_filename(info)).with_suffix('.mp4')
+    except Exception as exc:
+        print(f"    ⚠️  yt-dlp 失败: {str(exc)[:200]}")
+        return None
+    if not path.is_file() or path.stat().st_size == 0:
+        print("    ⚠️  yt-dlp 没有产出文件")
+        return None
+    # Judge by bytes: an mp4 container, not a saved web page.
+    if looks_like_html_bytes(path.read_bytes()[:4096]):
+        print("    ⚠️  yt-dlp 存下来的是网页，丢弃")
+        path.unlink(missing_ok=True)
+        return None
+    return path
 
 
 def _http_download_to(url: str, dest: Path, referer: str = None,

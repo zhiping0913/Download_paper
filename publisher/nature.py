@@ -238,6 +238,28 @@ class NatureHandler(PublisherHandler):
         return links
 
     @staticmethod
+    def _supplemental_videos(html: str) -> list:
+        """``[{url, filename, label}]`` for player-embedded supplementary videos."""
+        if not html:
+            return []
+        soup = BeautifulSoup(html, 'html.parser')
+        videos = []
+        for box in soup.select('[data-video-selector]'):
+            frame = box.find('iframe')
+            src = (frame.get('data-src') or frame.get('src') or '') if frame else ''
+            if 'video-cdn.net/watch' not in src:
+                continue
+            if src.startswith('//'):
+                src = 'https:' + src
+            caption = box.find(attrs={'data-test': 'bottom-caption'})
+            label = re.sub(r'\s+', ' ', caption.get_text(' ', strip=True)).strip() if caption else ''
+            # The ESM id ("MOESM1") names the file; the stream is mp4 whatever
+            # the original format was (the caption still says "WMV").
+            name = box.get('id') or f'video_{len(videos) + 1}'
+            videos.append({'url': src, 'filename': f'{name}.mp4', 'label': label})
+        return videos
+
+    @staticmethod
     def _citation_references(html: str) -> list:
         """The ``citation_reference`` meta contents, in document order."""
         if not html:
@@ -506,11 +528,27 @@ class NatureHandler(PublisherHandler):
             if url not in section_sources:
                 section_sources[url] = section_title
 
+        # Videos embedded with a player instead of linked as files: Springer's
+        # ESM movies sit on movingimage (iframe data-src
+        # //e.video-cdn.net/watch?video-id=…), an HLS stream. The downloader
+        # hands such URLs to yt-dlp. Measured on 10.1007/s11104-011-0983-8:
+        # "ESM 1 (WMV 21177 kb)" had no file link at all, so this found 0.
+        for video in self._supplemental_videos(await self.get_page_html(page)):
+            if video['url'] in seen:
+                continue
+            seen.add(video['url'])
+            supplemental_urls.append(
+                {'url': video['url'], 'filename': video['filename']})
+            if video['label']:
+                supplemental_descriptions[video['url']] = video['label']
+            section_sources[video['url']] = 'Embedded video'
+
         if supplemental_urls:
             print(f"  ✅ Found supplementary materials: {len(supplemental_urls)}")
             # Group and display by section
             sections_found = {}
-            for url in supplemental_urls:
+            for entry in supplemental_urls:
+                url = entry['url'] if isinstance(entry, dict) else entry
                 section = section_sources.get(url, 'Unknown')
                 if section not in sections_found:
                     sections_found[section] = []
@@ -530,7 +568,10 @@ class NatureHandler(PublisherHandler):
     async def get_supplemental_url(self, page) -> Optional[str]:
         """Find the first supplementary materials link."""
         supplemental_urls, _ = await self.get_supplemental_links(page)
-        return supplemental_urls[0] if supplemental_urls else None
+        if not supplemental_urls:
+            return None
+        first = supplemental_urls[0]
+        return first['url'] if isinstance(first, dict) else first
 
     async def extract_references(self, page):
         """Parse references from citation_reference meta tags.
@@ -1654,7 +1695,25 @@ class NatureHandler(PublisherHandler):
                 else:
                     md_content += f"[{idx1}] {ref}\n\n"
 
-        return md_content
+        return self._link_downloaded_supplements(
+            md_content, kwargs.get('supplemental_descriptions') or {})
+
+    @staticmethod
+    def _link_downloaded_supplements(md: str, descriptions: dict) -> str:
+        """Turn a supplement's caption line into a link to the local file.
+
+        An embedded video has no file link on the page, so the section came
+        out as the bare caption ("ESM 1 (WMV 21177 kb)") while the mp4 sat in
+        supplemental/ unreferenced. Only local paths count (URL keys are the
+        remote form), and only a caption standing alone on a line.
+        """
+        for saved, label in descriptions.items():
+            if (not saved or not label or '://' in saved
+                    or not saved.startswith('supplemental/') or f'({saved})' in md):
+                continue
+            md = re.sub(rf'^{re.escape(label)}$', lambda _: f'[{label}](<{saved}>)',
+                        md, count=1, flags=re.M)
+        return md
 
 
 # ============================================================================

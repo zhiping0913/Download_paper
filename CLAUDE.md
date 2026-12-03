@@ -1083,6 +1083,20 @@ metadata.json 可能对同一篇论文给出不同的标题**。J-STAGE 正是�
 `auto_solve_bot_challenge`（在空白页上找验证框）、内联音频的 body 等待。
 统统跟着 `_use_tab` 一起关。
 
+### 嵌入播放器的补充视频（HLS / m3u8）用 yt-dlp
+
+用户报告 `10.1007/s11104-011-0983-8`：补充材料是一个视频，以前要人工用 yt-dlp 下。页面上**没有文件链接**，只有
+movingimage 的播放器 `iframe[data-src="//e.video-cdn.net/watch?video-id=…"]`（`[data-video-selector]`），
+真正的文件是 HLS 分片 —— request/tab/fresh 每一层拿到的都只是播放器网页。
+
+- 📌 `NatureHandler._supplemental_videos()` 认这种播放器，条目 `{'url': 播放器地址, 'filename': 'MOESMn.mp4'}`，说明取播放器下方的图注
+- 📌 下载器里 `_is_stream_url()`（video-cdn 播放器或 `.m3u8`）直接交给 `_download_stream_video()`：yt-dlp 取最高画质、
+  ffmpeg 合成 mp4，Referer 用文章页，代理同 `requests_proxies`；按字节判（存下的是网页就丢弃）。需要 `yt-dlp` 与 `ffmpeg`
+- ✅ 实测：`supplemental--MOESM1.mp4` 18.4 MB，1280×720 H.264 + AAC、78 s；md 里那行图注变成指向本地文件的链接
+- 📌 本机 594 个 Springer/Nature 页面里还有 7 篇带这种视频（共 34 个，`10.1038/s41598-…` 一篇就有 20 个），以前全部漏下
+- ❌ 顺带修掉：补充材料 `request` 层成功后直接 `break`，**跳过了 `DP_SUPPLEMENTAL_MAX_BYTES` 判断**。上限判断现在是一个
+  `_enforce_cap()`，每条成功路径都调
+
 ### 「下载完成」只有一个判据（`complete_downloads_in`）
 
 三条下载路径此前各判各的，**而且只有两条是对的**：
