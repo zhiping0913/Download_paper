@@ -288,6 +288,11 @@ class CambridgeHandler(PublisherHandler):
                 if tex_el:
                     tex_text = tex_el.get_text(strip=True)
                     if tex_text:
+                        # Some JPP articles wrap it in \[ … \] instead; left
+                        # alone that became "$$ \[ … \] $$" (10.1017/S0022377820000811).
+                        m = re.fullmatch(r'\\\[(.*)\\\]', tex_text, re.S)
+                        if m:
+                            tex_text = m.group(1).strip()
                         # Source is typically already wrapped in $$…$$
                         if not (tex_text.startswith('$$') and tex_text.endswith('$$')):
                             tex_text = f"$$\n{tex_text}\n$$"
@@ -373,7 +378,14 @@ class CambridgeHandler(PublisherHandler):
         # loop emits its heading + paragraphs + display equations) and descend
         # into <div class="app-group"> to expose each <div class="app"> as its
         # own appendix section.
-        section_nodes = list(body_div.find_all('div', class_=re.compile(r'^sec\b')))
+        # ❌ The body itself goes first: an editorial or short introduction has
+        # no <div class="sec"> at all, just <p>s (and floats) directly under
+        # div.body -- 10.1017/s0022377825000297 lost its whole text, the md
+        # kept only the acknowledgement. The loop below reads direct children
+        # only, so the nested secs are not seen twice; its heading is skipped
+        # (a recursive find would return the first section's).
+        section_nodes = [body_div] + list(
+            body_div.find_all('div', class_=re.compile(r'^sec\b')))
         _BACK_SECTION_CLASSES = ('ack', 'app', 'notes', 'supplementary-material')
         back_div = soup.find('div', class_='back')
         if back_div:
@@ -405,7 +417,8 @@ class CambridgeHandler(PublisherHandler):
             # Section heading — route through the same fragment converter as
             # body paragraphs so <math> / MathJax / italics survive in
             # titles like "Effect of B on n_e τ".
-            heading_tag = sec.find(['h2', 'h3', 'h4', 'h5', 'h6'])
+            heading_tag = (None if sec is body_div
+                           else sec.find(['h2', 'h3', 'h4', 'h5', 'h6']))
             if heading_tag:
                 # h2 → ###, h3 → ####, h4 → #####, h5/h6 → ######
                 level_map = {

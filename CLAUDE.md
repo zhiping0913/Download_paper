@@ -2373,6 +2373,11 @@ Navigator.prototype 上: function get webdriver() { [native code] }
 
 ### Cambridge (`10.1017`, cambridge.org)
 
+- ❌ **正文可以没有 `div.sec`**（用户报告 `10.1017/s0022377825000297`，特刊导言）：13 段 `<p>` 和一张表直接挂在
+  `div.body` 下，而提取器只遍历 `div.sec`，md 里只剩致谢。现在 `div.body` 自己作为第一节（只读直接子元素、不取标题）。
+  本机 3 份 Cambridge 存档都属此类（另两篇是 2020 年 JPP 的特刊导言），全部补回正文
+- 顺带：显示公式的 `span.tex-math` 也可能是 `\[ … \]`，以前被包成 `$$ \[ … \] $$`，现在剥掉
+
 - ⚠️ **同一个 URL 会答出两份不同的文档，而请求里看不出区别**。实测
   `10.1017/hpl.2019.36`，同样代码、同样 profile、相隔几分钟：
   **813,314 字符（无 `<div class="body">`，0 张图，md 913 行）** 与
