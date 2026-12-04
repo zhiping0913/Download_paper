@@ -961,6 +961,11 @@ metadata.json 可能对同一篇论文给出不同的标题**。J-STAGE 正是�
   一致时才采信
 - `div.fig-modal` / `div.table-modal` 是灯箱副本，会重复整段图注和脚注，要删
 - 不能用「跳到下一个 h2」来切段：摘要 h2、正文、各个后置 h2 是**同级兄弟**，而
+- ❌ **Visual Abstract 也是 `div.fig.fig-section`，被算进了图的槽位**（用户报告 `10.1007/s13361-016-1377-1`：md 里 Figure 1 引的是
+  `js8b05306_0007.gif`，那是 Visual Abstract）。正文遍历把 `div.graphical-abstract` 删掉，而 `_iter_floats` 照数，于是
+  **所有图整体错一位**（Figure N 下面是 Figure N−1 的图）。现在 `_iter_floats` 跳过 graphical-abstract 里的 float（它另作 key image 下载）。
+  ⚠️ 影响面很大：本机 43 份 ACS 存档里 **30 篇**（凡带 Visual Abstract 的，主要是 pubs.acs.org 上的 JASMS 与 JACS）都错位，需重跑。
+  ✅ 该篇重跑：Figure 1–6 对应 `_0001`–`_0006`，md 293 行
 - ❌ **表注可以是 `div.table-wrap-foot` 里的裸 `<p>`、没有 `div.fn`**（pubs.acs.org 上的 JASMS，
   `10.1007/s13361-016-1377-1`：Table 1 怎么算出来的那段说明没进 md）。`_render_float_notes` 现在也取它们；
   本机 43 篇 ACS 离线对照：6 篇各多出表注，其余逐字节相同

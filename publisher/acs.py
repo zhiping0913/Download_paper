@@ -582,6 +582,13 @@ class ACSHandler(PublisherHandler):
         """
         index = 0
         for node in soup.select(cls._FLOAT_SELECTOR):
+            # ❌ The Visual Abstract is a div.fig.fig-section too (JASMS on
+            # pubs.acs.org, 10.1007/s13361-016-1377-1). The body walk drops
+            # div.graphical-abstract, so counting it here made "Figure 1"
+            # point at the abstract graphic and every later figure at the one
+            # before it. It is the key image, downloaded on its own.
+            if node.find_parent('div', class_='graphical-abstract') is not None:
+                continue
             large, medium = cls._figure_urls(node)
             if not (large or medium):
                 continue
