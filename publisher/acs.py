@@ -675,6 +675,72 @@ class ACSHandler(PublisherHandler):
     # Supplemental
     # ==================================================================
 
+    _ESM_EXT = {'tiff': 'tif', 'tif': 'tif', 'jpeg': 'jpg', 'jpg': 'jpg', 'png': 'png',
+                'gif': 'gif', 'pdf': 'pdf', 'docx': 'docx', 'doc': 'doc', 'xlsx': 'xlsx',
+                'xls': 'xls', 'zip': 'zip', 'avi': 'avi', 'mov': 'mov', 'mp4': 'mp4',
+                'mpg': 'mpg', 'mpeg': 'mpeg', 'txt': 'txt', 'csv': 'csv', 'wmv': 'wmv',
+                'eps': 'eps', 'pptx': 'pptx', 'ppt': 'ppt'}
+
+    @classmethod
+    def _springer_esm_supplements(cls, html: str, doi: str) -> Tuple[List[str], Dict[str, str]]:
+        """Electronic supplementary material that ACS lists but does not serve.
+
+        ❌ JASMS moved from Springer to pubs.acs.org with its Springer DOIs.
+        Some migrated pages (10.1007/s13361-013-0654-5) list the ESM as
+        ``<a class="supplementary-material-link" path-from-xml="MOESM1">``
+        with no href, and the popup they open does not exist even in the
+        rendered page -- ACS has no copy. Springer still serves the file at
+        ``static-content.springer.com/esm/art:{doi}/MediaObjects/
+        {journal}_{year}_{number}_MOESMn_ESM.{ext}``, the extension taken
+        from the "(TIFF 162 kb)" the page prints. The name is *derived*, so
+        it is verified before use: only a 200 that is not an HTML/XML error
+        page counts (a wrong guess answers 403 application/xml).
+        """
+        m = re.match(r'10\.1007/s(\d{5})-(\d{3})-(\d+)-\w$', doi or '', re.I)
+        if not (html and m):
+            return [], {}
+        journal, year, number = m.group(1), 2000 + int(m.group(2)) % 1000, int(m.group(3))
+        soup = BeautifulSoup(html, 'html.parser')
+        labels: Dict[str, str] = {}
+        for a in soup.select('a.supplementary-material-link[path-from-xml]'):
+            if a.get('href'):
+                continue
+            key = a['path-from-xml']
+            if not re.fullmatch(r'MOESM\d+', key):
+                continue          # "MO8" etc. are not ESM files
+            text = a.get_text(' ', strip=True)
+            if len(text) > len(labels.get(key, '')):
+                labels[key] = text
+        if not labels:
+            return [], {}
+
+        import requests
+        from core.utilities import requests_proxies, DP_HTTP_USER_AGENT
+        urls, descs = [], {}
+        for key, label in labels.items():
+            fm = re.search(r'\((\w+)\s+[\d.,]+\s*[kKmMgG]?[bB]\)\s*$', label)
+            ext = cls._ESM_EXT.get(fm.group(1).lower()) if fm else None
+            if not ext:
+                print(f"  ⚠️  ESM {key}: 说明里看不出文件类型（{label[:60]}），跳过")
+                continue
+            url = (f"https://static-content.springer.com/esm/art%3A{doi.replace('/', '%2F')}"
+                   f"/MediaObjects/{journal}_{year}_{number}_{key}_ESM.{ext}")
+            try:
+                r = requests.get(url, headers={'User-Agent': DP_HTTP_USER_AGENT, 'Range': 'bytes=0-1023'},
+                                 proxies=requests_proxies(url), timeout=30)
+                ctype = (r.headers.get('content-type') or '').lower()
+                ok = r.status_code in (200, 206) and 'html' not in ctype and 'xml' not in ctype
+            except Exception as e:
+                print(f"  ⚠️  ESM {key}: 验证请求失败 {type(e).__name__}")
+                continue
+            if not ok:
+                print(f"  ⚠️  ESM {key}: Springer 上没有 {url.rsplit('/', 1)[-1]}（{r.status_code} {ctype}）")
+                continue
+            print(f"  ↪ ESM {key}: ACS 页面没有文件，取 Springer 的副本 {url.rsplit('/', 1)[-1]}")
+            urls.append(url)
+            descs[url] = label
+        return urls, descs
+
     @classmethod
     def extract_supplemental_from_html(cls, html: str) -> Tuple[List[str], Dict[str, str], str]:
         """``(urls, descriptions, summary_md)`` for Supporting Information."""
@@ -1091,6 +1157,11 @@ class ACSHandler(PublisherHandler):
                 print(f"  ✓ 图片: {len(figure_urls)} 个")
 
             supp_urls, supp_desc, supp_summary = self.extract_supplemental_from_html(html)
+            if not supp_urls:
+                import asyncio
+                esm_urls, esm_desc = await asyncio.to_thread(
+                    self._springer_esm_supplements, html, metadata.get('doi') or doi or '')
+                supp_urls, supp_desc = esm_urls, {**supp_desc, **esm_desc}
             if supp_urls:
                 print(f"  ✓ 补充材料: {len(supp_urls)} 个")
             if supp_summary:

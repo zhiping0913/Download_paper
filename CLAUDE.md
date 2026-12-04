@@ -961,6 +961,15 @@ metadata.json 可能对同一篇论文给出不同的标题**。J-STAGE 正是�
   一致时才采信
 - `div.fig-modal` / `div.table-modal` 是灯箱副本，会重复整段图注和脚注，要删
 - 不能用「跳到下一个 h2」来切段：摘要 h2、正文、各个后置 h2 是**同级兄弟**，而
+- ❌ **从 Springer 迁来的 JASMS，ACS 自己没有 ESM 文件**（用户报告 `10.1007/s13361-013-0654-5`：Appendix 的
+  "Electronic supplementary material" 列了 "(TIFF 162 kb)"，却 0 个补充材料）。那些锚点是
+  `a.supplementary-material-link[path-from-xml="MOESM1"]`，**没有 href**，点开的弹窗 `all-supplement-materials-popup`
+  **在渲染后的页面里也不存在**（真浏览器实测：无弹窗元素、无 `ArticleDataSupplements` 部件、figshare 部件查询为空）。
+  Springer 仍在发：`static-content.springer.com/esm/art:{doi}/MediaObjects/{刊号}_{年}_{编号}_MOESMn_ESM.{ext}`，
+  扩展名取自页面印的 "(TIFF 162 kb)"。`_springer_esm_supplements()` 只在 ACS 没给任何补充材料链接时才走，
+  ⚠️ **名字是推出来的，所以先验**：带 Range 的 GET，200/206 且不是 HTML/XML 才采用（猜错时 Springer 回 `403 application/xml`）。
+  `MO8`（"High resolution image (JPEG 25 kb)"）不是 ESM，Springer 上也没有，不取。本机 43 份 ACS 存档里只有这一篇是这种形态。
+  ✅ `supplemental--13361_2013_654_MOESM1_ESM.tif` 166,876 字节（TIFF 572×371），md 231 行
 - ❌ **Visual Abstract 也是 `div.fig.fig-section`，被算进了图的槽位**（用户报告 `10.1007/s13361-016-1377-1`：md 里 Figure 1 引的是
   `js8b05306_0007.gif`，那是 Visual Abstract）。正文遍历把 `div.graphical-abstract` 删掉，而 `_iter_floats` 照数，于是
   **所有图整体错一位**（Figure N 下面是 Figure N−1 的图）。现在 `_iter_floats` 跳过 graphical-abstract 里的 float（它另作 key image 下载）。
