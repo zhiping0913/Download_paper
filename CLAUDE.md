@@ -226,10 +226,12 @@ UChicago、前缀没变，落地在 `journals.uchicago.edu/doi/10.1093/…`，�
 - ⚠️ 不写回 `os.environ`：起的 Chrome 会继承环境，不认 `socks5h`。必须按 http/https 给键，不能给 `all` ——
   requests 在重定向时会重读环境，把缺的那个键又补成 `socks://`
 - 依赖 PySocks（`requests[socks]`）
-- ❌ **环境变量是终端打开那一刻的快照，Chrome 读的是实时的系统代理**。隧道换了端口（11086 → 11087）之后，
-  Crossref、图片、补充材料的 requests 全是 `Connection refused`，而浏览器照常（图片回退到浏览器才拿到）。
-  现在环境变量指向的**本机**代理端口没人监听时，改用当前 GNOME 系统代理（`gsettings`，Chrome 跟的就是它），
-  系统设为不走代理就直连（`''`，重定向时 requests 也不会再从环境里补回去），并打印一行说明。远端代理连不上照常报错
+- ❌ **环境变量是终端打开那一刻的快照，Chrome 读的是实时的系统代理**。用户用的是**滚动出口**：隧道端口在运行中
+  不断变（实测 11086 → 11087 → 11088），于是 requests（Crossref、图片、补充材料）全是 `Connection refused`，
+  浏览器照常。现在 `requests_proxies` **每次调用都读当前 GNOME 系统代理**（`gsettings`，缓存 2 秒），有答案就用它，
+  系统设为不走代理就直连（`''`，重定向时 requests 也不会从环境补回去）；端口变了打印一行 `系统代理已切换`。
+  只有读不到系统设置（非 GNOME、PAC）时才退回环境变量。顺带让裸请求和浏览器走**同一个出口 IP** —— 机构权限看的就是它
+- ⚠️ **不能在启动时读一次就钉住**：那和环境变量是同一个毛病。本机地址（localhost）一律直连
 
 ## 目录名怎么清洗（`_clean_title_for_directory`）
 

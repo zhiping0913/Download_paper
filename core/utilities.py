@@ -1059,42 +1059,23 @@ async def fetch_html_via_ladder(url: str, *, kind: str = 'api', page=None,
 # API Functions
 # ============================================================================
 
-_PROXY_LIVE: dict = {}
-_SYSTEM_PROXY_CACHE: list = []
-
-
-def _local_proxy_dead(proxy: str) -> bool:
-    """True when *proxy* points at this machine and nothing listens there.
-
-    Only loopback is probed: a remote proxy that refuses is a real failure
-    worth seeing, while a dead local port is a tunnel that has been replaced.
-    """
-    try:
-        u = urlsplit(proxy)
-        host, port = u.hostname, u.port
-    except ValueError:
-        return False
-    if host not in ('127.0.0.1', 'localhost', '::1') or not port:
-        return False
-    key = (host, port)
-    if key not in _PROXY_LIVE:
-        import socket
-        try:
-            socket.create_connection((host, port), timeout=1).close()
-            _PROXY_LIVE[key] = True
-        except OSError:
-            _PROXY_LIVE[key] = False
-    return not _PROXY_LIVE[key]
+_SYSTEM_PROXY_CACHE: list = [0.0, None]   # [read at (monotonic), answer]
+_SYSTEM_PROXY_TTL = 2.0
+_SYSTEM_PROXY_SEEN: list = []
 
 
 def _system_proxy():
-    """The proxy the desktop has *now* (GNOME gsettings), which Chrome follows.
+    """The proxy the desktop uses *right now* (GNOME gsettings) -- Chrome's.
 
-    A URL, '' for direct, or None when there is no answer (no gsettings).
+    A URL, '' for direct, or None when there is no answer (no gsettings,
+    not a GNOME session). Re-read every couple of seconds, never pinned: with
+    a rolling exit the port changes while a run is in progress.
     """
-    if _SYSTEM_PROXY_CACHE:
-        return _SYSTEM_PROXY_CACHE[0]
     import subprocess
+    import time as _time
+    now = _time.monotonic()
+    if now - _SYSTEM_PROXY_CACHE[0] < _SYSTEM_PROXY_TTL:
+        return _SYSTEM_PROXY_CACHE[1]
 
     def get(schema, key):
         out = subprocess.run(['gsettings', 'get', schema, key], capture_output=True,
@@ -1112,37 +1093,50 @@ def _system_proxy():
                 if host and port and port != '0':
                     answer = f'{scheme}://{host}:{port}'
                     break
-        elif mode is not None:
-            answer = ''          # 'none'; 'auto' (PAC) cannot be resolved here
+        elif mode == 'none':
+            answer = ''
+        # 'auto' (PAC) cannot be resolved here -> None, fall back to the env
     except (OSError, subprocess.SubprocessError):
         answer = None
-    _SYSTEM_PROXY_CACHE.append(answer)
+    _SYSTEM_PROXY_CACHE[:] = [now, answer]
+    if answer is not None and (not _SYSTEM_PROXY_SEEN or _SYSTEM_PROXY_SEEN[-1] != answer):
+        if _SYSTEM_PROXY_SEEN:
+            print(f"  ↪ 系统代理已切换：{_SYSTEM_PROXY_SEEN[-1] or '直连'} → {answer or '直连'}")
+        _SYSTEM_PROXY_SEEN[:] = [answer]
     return answer
 
 
 def requests_proxies(url: str):
-    """``proxies=`` for a ``requests`` call, with ``socks://`` made usable.
+    """``proxies=`` for a ``requests`` call: the proxy in use *now*.
 
-    A GNOME desktop terminal exports its SOCKS setting as
-    ``ALL_PROXY=socks://host:port/``. Chrome and curl accept that spelling;
-    urllib3 raises "Unable to determine SOCKS version", so every plain HTTP
-    request of the run failed. It means SOCKS5 there, and ``socks5h`` leaves
-    name resolution to the proxy, as Chrome does.
+    ⚠️ The environment is a snapshot taken when the terminal opened, while
+    Chrome follows the desktop setting live. With a rolling exit (the tunnel
+    port changes during a run) the env names a port that is gone -- every
+    Crossref/figure/supplement request got "Connection refused" while the
+    browser worked. So the live desktop setting is read at each call (cached
+    for a couple of seconds) and wins; the env is used only where there is
+    no desktop answer (not GNOME, PAC). This also keeps the plain requests on
+    the same exit IP as the browser, which institutional access depends on.
+    '' means direct -- requests honours it even on redirects.
 
-    ⚠️ The exported value is a snapshot from when the terminal opened, while
-    Chrome reads the desktop setting live. After the tunnel moves to another
-    port the env names a dead local port ("Connection refused" on every
-    Crossref/figure/supplement request) and the browser works. A dead
-    loopback proxy is therefore replaced by the current desktop setting
-    ('' = direct, which requests honours even on redirects).
+    A GNOME terminal exports SOCKS as ``ALL_PROXY=socks://host:port/``, which
+    urllib3 rejects ("Unable to determine SOCKS version"); it means SOCKS5,
+    and ``socks5h`` leaves name resolution to the proxy, as Chrome does.
 
     ⚠️ Passed per call rather than written back into ``os.environ``: the
     Chrome we spawn inherits the environment and does not know ``socks5h``.
     ⚠️ Keyed by scheme, not 'all': requests re-reads the environment on a
     redirect and fills in whichever of http/https is missing.
 
-    None (= let requests decide) when there is nothing to rewrite.
+    None (= let requests decide) when there is nothing to override.
     """
+    host = (urlsplit(url).hostname or '').lower()
+    if host in ('localhost', '127.0.0.1', '::1'):
+        return {'http': '', 'https': ''}     # as GNOME's default ignore-hosts
+    if not requests.utils.should_bypass_proxies(url, no_proxy=None):
+        live = _system_proxy()
+        if live is not None:
+            return {'http': live, 'https': live}
     env = requests.utils.get_environ_proxies(url)
     fixed = {}
     changed = False
@@ -1153,15 +1147,6 @@ def requests_proxies(url: str):
         if proxy.lower().startswith('socks://'):
             proxy = 'socks5h://' + proxy[len('socks://'):]
             changed = True
-        if _local_proxy_dead(proxy):
-            live = _system_proxy()
-            if live is not None and live != proxy:
-                if (proxy, live) not in _PROXY_LIVE:
-                    _PROXY_LIVE[(proxy, live)] = True
-                    print(f"  ↪ 环境变量里的代理 {proxy} 没有在监听（终端打开后系统代理换过端口），"
-                          f"改用当前系统代理 {live or '直连'}")
-                proxy = live
-                changed = True
         fixed[scheme] = proxy
     return fixed if changed else None
 
