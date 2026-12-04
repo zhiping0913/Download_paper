@@ -6,6 +6,7 @@ body/reference extraction for pubs.aip.org is intentionally left for a future
 pass.
 """
 
+import asyncio
 import re
 from urllib.parse import unquote, urljoin
 
@@ -1474,6 +1475,116 @@ class AIPHandler(PublisherHandler):
             descriptions.update(d)
         return entries, descriptions
 
+    # ------------------------------------------------------------------
+    # Cadmore Media videos ("Multimedia available online" under a figure)
+    # ------------------------------------------------------------------
+    _CADMORE_STREAM = 'https://stream.cadmore.media'
+
+    @staticmethod
+    def _cadmore_entries(html: str) -> list:
+        """``[(alt id, access code, label)]`` for the article's Cadmore videos.
+
+        The body has one ``div.js-cadmore-embed-placeholder[data-cadmoreid]``
+        per video, right after the figure it belongs to; the access codes the
+        player needs are in the same server response, in
+        ``div.js-cadmore-data[data-videoaccess]`` (a JSON list of
+        ``{"id", "access"}``). Without the code the player answers
+        "Unauthorized". Label: the nearest preceding "FIG. N".
+        """
+        import json
+        import html as _html
+        m = re.search(r"data-videoaccess='([^']*)'", html or '')
+        if not m:
+            return []
+        try:
+            access = {d['id']: d['access']
+                      for d in json.loads(_html.unescape(m.group(1)))
+                      if isinstance(d, dict) and d.get('id') and d.get('access')}
+        except Exception:
+            print("  ⚠️  Cadmore 视频的 data-videoaccess 解析失败")
+            return []
+        out, seen = [], set()
+        for pm in re.finditer(r'data-cadmoreid="([^"]+)"', html):
+            alt = pm.group(1)
+            if alt in seen or alt not in access:
+                continue
+            seen.add(alt)
+            figs = re.findall(r'>\s*(FIG\.\s*\d+[A-Za-z]?)\.?\s*<', html[:pm.start()])
+            n = len(out) + 1
+            out.append((alt, access[alt],
+                        f"Multimedia {n}" + (f" ({figs[-1]})" if figs else '')))
+        return out
+
+    @classmethod
+    def _cadmore_resolve(cls, alt: str, access: str, article_url: str):
+        """``(original mp4 URL, HLS manifest URL)`` for one Cadmore video.
+
+        Three plain GETs on Cadmore's hosts (a supplement host, not the
+        publisher): ``stream.cadmore.media/v{alt}`` with the access code
+        redirects to the player shell; the shell names its payload,
+        ``play.cadmore.media/_player/<guid>`` plus a ``cadmoreLoadToken``; the
+        payload's JSON carries ``Download`` (a signed blob URL of the file the
+        author uploaded, valid for hours) and ``Source`` (the Cloudflare Stream
+        m3u8). Either may be ''.
+        """
+        import requests
+        from urllib.parse import quote, urlsplit
+        from core.utilities import requests_proxies, DP_HTTP_USER_AGENT
+        headers = {'User-Agent': DP_HTTP_USER_AGENT, 'Referer': article_url}
+        url = (f"{cls._CADMORE_STREAM}/v{alt}?parameters=true"
+               f"&delayedAccessCode={quote(access, safe='')}"
+               f"&parent={quote(article_url, safe='')}")
+        try:
+            r = requests.get(url, headers=headers, proxies=requests_proxies(url), timeout=30)
+            shell = r.text
+            if 'Unauthorized.' in shell:
+                print(f"  ⚠️  Cadmore 播放器拒绝了 {alt}（access code 无效或过期）")
+                return '', ''
+            g = re.search(r'play\.cadmore\.media/_player/([0-9a-fA-F-]+)', shell)
+            tok = re.search(r'cadmoreLoadToken=([^`"&\s]+)', shell)
+            if not (g and tok):
+                print(f"  ⚠️  Cadmore 播放器页面里没有找到 payload 地址（{alt}）")
+                return '', ''
+            query = urlsplit(r.url).query
+            purl = (f"https://play.cadmore.media/_player/{g.group(1)}?{query}"
+                    f"&cadmoreLoadToken={tok.group(1)}")
+            payload = requests.get(purl, headers={**headers, 'Referer': r.url},
+                                   proxies=requests_proxies(purl), timeout=30).text
+        except Exception as e:
+            print(f"  ⚠️  Cadmore 请求失败（{alt}）: {type(e).__name__}: {str(e)[:120]}")
+            return '', ''
+
+        def field(name):
+            fm = re.search(r'\\?"' + name + r'\\?":\\?"(https://[^"\\]+)', payload)
+            if not fm:
+                return ''
+            return (fm.group(1).encode().decode('unicode_escape')
+                    .replace('&amp;', '&'))
+        return field('Download'), field('Source')
+
+    @classmethod
+    def _cadmore_videos(cls, html: str, article_url: str) -> tuple:
+        """Supplemental entries + descriptions for the Cadmore videos.
+
+        The original upload (``Download``) is preferred: a plain file, the
+        author's own bytes. Only when there is none does the entry point at
+        the HLS manifest, which the downloader hands to yt-dlp.
+        """
+        entries = cls._cadmore_entries(html)
+        if not entries:
+            return [], {}
+        print(f"  🎬 Cadmore 视频: {len(entries)} 个，解析下载地址…")
+        links, descs = [], {}
+        for alt, access, label in entries:
+            original, stream = cls._cadmore_resolve(alt, access, article_url)
+            url = original or stream
+            if not url:
+                continue
+            print(f"    ✓ {label}: {'原始文件' if original else 'HLS 流（yt-dlp）'}")
+            links.append({'url': url, 'filename': f'{alt}.mp4'})
+            descs[url] = label
+        return links, descs
+
     @staticmethod
     def _extract_supplemental_links_from_html(html_content: str,
                                                doi: str = '') -> tuple:
@@ -1657,6 +1768,15 @@ class AIPHandler(PublisherHandler):
                 figure_urls = self.extract_figures_from_html(fulltext_html)
                 supp_urls, supp_descriptions = self._extract_supplemental_links_from_html(
                     fulltext_html, doi=self.doi or doi)
+                # ❌ The figure videos ("Multimedia available online") are
+                # Cadmore embeds, not links: none of the paths above sees them
+                # (10.1063/5.0206434 has five, all missing before).
+                article_url = (getattr(self, '_landing_url', '') or
+                               getattr(page, 'url', '') or '').split('?')[0]
+                v_links, v_descs = await asyncio.to_thread(
+                    self._cadmore_videos, fulltext_html, article_url)
+                supp_urls = list(supp_urls) + v_links
+                supp_descriptions = {**supp_descriptions, **v_descs}
 
             return {
                 'metadata': metadata,

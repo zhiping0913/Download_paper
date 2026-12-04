@@ -73,6 +73,8 @@ from core import (
 # with what is internal plumbing.
 from core.utilities import (
     cookies_for_requests,
+    write_netscape_cookie_file,
+    browser_user_agent,
     download_save_as_with_timeout,
     env_bytes,
     env_seconds,
@@ -2883,8 +2885,16 @@ async def download_supplemental_materials(
                 # A streamed video (HLS behind an embedded player): yt-dlp or
                 # nothing -- every rung below would only get the player page.
                 if _is_stream_url(url):
-                    saved = await asyncio.to_thread(
-                        _download_stream_video, url, output_path, article_url)
+                    _ck_dir = tempfile.mkdtemp(prefix='dp_ytdlp_')
+                    _ck = os.path.join(_ck_dir, 'cookies.txt')
+                    try:
+                        n_ck = await write_netscape_cookie_file(_ck, context=context, page=page)
+                        _ua = await browser_user_agent(context=context, page=page)
+                        saved = await asyncio.to_thread(
+                            _download_stream_video, url, output_path, article_url,
+                            _ck if n_ck else None, _ua)
+                    finally:
+                        shutil.rmtree(_ck_dir, ignore_errors=True)
                     if saved is None:
                         raise RuntimeError('流媒体视频下载失败')
                     print(f"    ✓ 已保存: {saved.name} ({_fmt_bytes(saved.stat().st_size)}) [yt-dlp]")
@@ -3356,7 +3366,8 @@ def _is_stream_url(url: str) -> bool:
     return bool(_STREAM_URL_RE.search(url or ''))
 
 
-def _download_stream_video(url: str, dest: Path, referer: str = None) -> Path | None:
+def _download_stream_video(url: str, dest: Path, referer: str = None,
+                           cookiefile: str = None, user_agent: str = None) -> Path | None:
     """Fetch an HLS video with yt-dlp, muxed to mp4. The saved path, or None.
 
     Supplements are the documented exception to "always through a browser",
@@ -3373,8 +3384,14 @@ def _download_stream_video(url: str, dest: Path, referer: str = None) -> Path | 
         'quiet': True, 'no_warnings': True, 'noprogress': True,
         'noplaylist': True, 'overwrites': True,
         'socket_timeout': 30, 'retries': 3, 'fragment_retries': 5,
-        'http_headers': {'Referer': referer} if referer else {},
+        'http_headers': {k: v for k, v in (('Referer', referer),
+                                            ('User-Agent', user_agent)) if v},
     }
+    # ⚠️ The browser session, not just a Referer: by hand this only worked
+    # with the browser's cookies and UA passed in (the user's experience), and
+    # clearance cookies are bound to the UA that earned them.
+    if cookiefile:
+        opts['cookiefile'] = cookiefile
     proxies = requests_proxies(url) or {}
     if proxies.get('https'):
         opts['proxy'] = proxies['https']

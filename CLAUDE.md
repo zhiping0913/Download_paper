@@ -1098,7 +1098,11 @@ movingimage 的播放器 `iframe[data-src="//e.video-cdn.net/watch?video-id=…"
 
 - 📌 `NatureHandler._supplemental_videos()` 认这种播放器，条目 `{'url': 播放器地址, 'filename': 'MOESMn.mp4'}`，说明取播放器下方的图注
 - 📌 下载器里 `_is_stream_url()`（video-cdn 播放器或 `.m3u8`）直接交给 `_download_stream_video()`：yt-dlp 取最高画质、
-  ffmpeg 合成 mp4，Referer 用文章页，代理同 `requests_proxies`；按字节判（存下的是网页就丢弃）。需要 `yt-dlp` 与 `ffmpeg`。⚠️ `yt_dlp` 在主文件顶部 import，没装就启动即报错（提示 `pip install yt-dlp`），不再到下载时静默跳过
+  ffmpeg 合成 mp4，Referer 用文章页，代理同 `requests_proxies`；按字节判（存下的是网页就丢弃）。需要 `yt-dlp` 与 `ffmpeg`。
+- 📌 **yt-dlp 带上浏览器会话**（用户：手动下载时必须显式传浏览器的 cookies 和 UA）：浏览器 context 的全部 cookie 写成一个临时
+  Netscape cookie 文件（各带自己的域，yt-dlp 自己按请求的主机挑，等同 `--cookies-from-browser`），UA 用 CDP `Browser.getVersion`
+  读到的真实值（`HeadlessChrome` 改写成 `Chrome`）—— clearance 之类的 cookie 绑定 UA。文件用完即删
+  ✅ 回归 `10.1007/s11104-011-0983-8`：`supplemental--MOESM1.mp4` 18.4 MB [yt-dlp]，md 403 行⚠️ `yt_dlp` 在主文件顶部 import，没装就启动即报错（提示 `pip install yt-dlp`），不再到下载时静默跳过
 - ✅ 实测：`supplemental--MOESM1.mp4` 18.4 MB，1280×720 H.264 + AAC、78 s；md 里那行图注变成指向本地文件的链接
 - 📌 本机 594 个 Springer/Nature 页面里还有 7 篇带这种视频（共 34 个，`10.1038/s41598-…` 一篇就有 20 个），以前全部漏下
 - ❌ 顺带修掉：补充材料 `request` 层成功后直接 `break`，**跳过了 `DP_SUPPLEMENTAL_MAX_BYTES` 判断**。上限判断现在是一个
@@ -1286,6 +1290,23 @@ AIP `10.1063/5.0321661` 六个 7–10 MB 的视频，本仓还见过 200+ MB 的
   另存一份**按落盘名**索引的，md 才配得上号
 - ⚠️ AIP 的 `convert_to_markdown` 原本**没有补充材料段**（同 SPIE 旧病）：
   文件下到磁盘、md 里只字不提。已补，且只在真有内容时才输出标题
+
+### AIP 图下的视频：Cadmore Media 嵌入（「Multimedia available online」）
+
+用户报告 `10.1063/5.0206434`：图下面有视频（HLS），以前一个都没下。它们不是链接，是 Cadmore 的嵌入：
+正文里每个视频一个 `div.js-cadmore-embed-placeholder[data-cadmoreid="10.1063_5.0206434.1"]`，紧跟在所属的图后面，
+播放器由 `stream.cadmore.media/Scripts/PicturePop.js` 注入。
+
+- 📌 **播放器要 access code，而它就在原始响应里**：`div.js-cadmore-data[data-videoaccess]` 是 `[{"id", "access"}]` 的
+  JSON。不带它，`stream.cadmore.media/v{id}` 只回一页 `Unauthorized.`
+- 📌 **解析链全是普通 GET**（Cadmore 是补充材料主机，不是出版商页面）：`stream.cadmore.media/v{id}?parameters=true&delayedAccessCode=…&parent=<文章>`
+  → 重定向到播放器壳页，壳页里写着 `play.cadmore.media/_player/<guid>` 和 `cadmoreLoadToken` → 那个 payload 的 JSON 里有
+  **`Download`**（作者上传的原始 mp4，blob 存储的签名 URL，几小时有效）和 **`Source`**（Cloudflare Stream 的 m3u8）
+- 📌 **优先取 `Download`**：普通文件、作者自己的字节，走常规下载阶梯；没有它才用 m3u8，交给 yt-dlp（见下面「嵌入播放器的补充视频」）
+- ⚠️ **access code 会过期**：11 月存档里的那批已被拒（`Unauthorized.`），所以只能在运行时解析，离线重放不行
+- 文件名用 Cadmore 的 id（`10.1063_5.0206434.1.mp4`），说明写成 `Multimedia N (FIG. k)`（取前面最近的图号）
+- ✅ 实测 `10.1063/5.0206434`：5/5 取到原始文件、走 request 层直接下载（4.45–9.64 MB，ffprobe：H.264，1080p 三个 + 756p 两个，
+  10–28 s），md 452 行，补充材料段写着 `Multimedia 1 (FIG. 1)` … `Multimedia 5 (FIG. 15)`（与正文「movies 1a–1c、15a–15b」对得上）
 
 ### ❌ AIP 的图注是 `<figcaption>`，不是 `<div class="caption">`
 

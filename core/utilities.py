@@ -820,6 +820,68 @@ async def cookies_for_requests(url: str, context=None, page=None) -> dict:
     return jar
 
 
+async def write_netscape_cookie_file(path, context=None, page=None) -> int:
+    """Dump the live session's cookies to *path* in Netscape format.
+
+    For tools that take a cookie *file* (yt-dlp): unlike the dict above, a
+    stream touches several hosts (player, manifest CDN, segment CDN), so
+    every cookie goes in with its own domain and the tool scopes them per
+    request itself -- the same as ``--cookies-from-browser``. Returns how many
+    were written (0 = no session to read).
+    """
+    ctx = context
+    if ctx is None and page is not None:
+        ctx = getattr(page, 'context', None)
+    if ctx is None:
+        return 0
+    try:
+        raw = await ctx.cookies()
+    except Exception:
+        return 0
+    lines = ['# Netscape HTTP Cookie File']
+    for c in raw or []:
+        name, value, domain = c.get('name'), c.get('value'), c.get('domain') or ''
+        if not name or value is None or not domain:
+            continue
+        expires = c.get('expires')
+        expires = int(expires) if expires and expires > 0 else 0
+        lines.append('\t'.join([
+            domain, 'TRUE' if domain.startswith('.') else 'FALSE',
+            c.get('path') or '/', 'TRUE' if c.get('secure') else 'FALSE',
+            str(expires), name, value]))
+    Path(path).write_text('\n'.join(lines) + '\n', encoding='utf-8')
+    return len(lines) - 1
+
+
+async def browser_user_agent(context=None, page=None) -> str:
+    """The User-Agent the live browser sends, read over CDP (no page script).
+
+    Cookies a host handed the browser can be bound to its UA (Cloudflare's
+    clearance is), so a tool replaying them must send the same string.
+    ``HeadlessChrome`` is spelled ``Chrome``, as the browser's own requests
+    are not what we want to advertise. Falls back to ``DP_HTTP_USER_AGENT``.
+    """
+    ctx = context
+    if ctx is None and page is not None:
+        ctx = getattr(page, 'context', None)
+    browser = getattr(ctx, 'browser', None) if ctx is not None else None
+    try:
+        if browser is not None:
+            cdp = await browser.new_browser_cdp_session()
+            try:
+                ua = (await cdp.send('Browser.getVersion')).get('userAgent') or ''
+            finally:
+                try:
+                    await cdp.detach()
+                except Exception:
+                    pass
+            if ua:
+                return ua.replace('HeadlessChrome', 'Chrome')
+    except Exception:
+        pass
+    return DP_HTTP_USER_AGENT
+
+
 def _html_is_acceptable(html: str, expect) -> bool:
     """Whether *html* is the page we asked for rather than something else.
 
