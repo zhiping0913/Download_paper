@@ -143,13 +143,18 @@ class IEEEHandler(PublisherHandler):
 
         The stable full-text URL is ``/document/10398424/``; ``/abstract/...``
         and ``/stamp/stamp.jsp?...arnumber=10398424`` are also seen.
+
+        ❌ Not five digits or more: early articles have short numbers
+        (10.1109/3.985 is ``/document/985``). The old ``\\d{5,}`` missed them,
+        so the PDF link fell back to ``pdfPath`` -- the stamp viewer with its
+        "Get PDF" button, which never triggers a download.
         """
         if not url:
             return ''
-        m = re.search(r'/(?:document|abstract)/(\d{5,})', url)
+        m = re.search(r'/(?:document|abstract)/(\d+)', url)
         if m:
             return m.group(1)
-        m = re.search(r'[?&]arnumber=(\d{5,})', url)
+        m = re.search(r'[?&]arnumber=(\d+)', url)
         if m:
             return m.group(1)
         return ''
@@ -159,10 +164,10 @@ class IEEEHandler(PublisherHandler):
         """Pull ``"articleId":"10398424"`` out of the landing-page HTML."""
         if not html:
             return ''
-        m = re.search(r'"articleId"\s*:\s*"(\d{5,})"', html)
+        m = re.search(r'"articleId"\s*:\s*"(\d+)"', html)
         if m:
             return m.group(1)
-        m = re.search(r'"articleNumber"\s*:\s*"(\d{5,})"', html)
+        m = re.search(r'"articleNumber"\s*:\s*"(\d+)"', html)
         return m.group(1) if m else ''
 
     def resolve_article_id(self, page_url: str = '', html: str = '') -> str:

@@ -2498,6 +2498,10 @@ Navigator.prototype 上: function get webdriver() { [native code] }
 - **PDF 走通用取数阶梯，和别的出版商一样**：`get_pdf_url()` 返回
   `https://ieeexplore.ieee.org/stampPDF/getPDF.jsp?tp=&arnumber={aid}` ——
   查看器自己调的那个接口，直接回 PDF 字节，所以导航到它就能下载
+- ❌ **articleId 不一定有 5 位**（用户报告 `10.1109/3.985`，1988 年，落在 `/document/985`）：解析 articleId 的四条正则
+  都写成 `\d{5,}`，于是老文章「未能解析 articleId」，REST 正文拿不到，PDF 落回 `pdfPath` —— 打开的是要点「Get PDF」的
+  stamp 查看器，下载事件永远不来，整轮重试白烧。改成 `\d+` 后：`articleId = 985` →
+  `stampPDF/getPDF.jsp?tp=&arnumber=985` → `paper.pdf` 0.92 MB（不需要用户链接里的 `&ref=`）
 - ⚠️ **`pdfPath` / `pdfUrl` 只能兜底，绝不能排在前面**：`pdfPath` 的 `/iel7/...pdf`
   会重定向到 `stamp.jsp`，而 stamp 页只是个查看器，要人手点「open」才触发下载 ——
   浏览器 download 事件永远不会触发，整个重试预算白烧。IEEE 早先之所以需要一条自己的
