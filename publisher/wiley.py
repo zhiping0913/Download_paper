@@ -611,11 +611,33 @@ class WileyHandler(PublisherHandler):
             urls.append({'url': url, 'filename': name} if name else {'url': url})
             descriptions[url] = a.get_text(' ', strip=True) or name or url
 
+        # ❌ Old Wiley-VCH articles (Angewandte 2006, 10.1002/ange.200600356)
+        # have no downloadSupplement link: the "Supporting Information"
+        # accordion holds one sentence pointing at an external file
+        # ("available on the WWW under http://www.wiley-vch.de/contents/
+        # jc_2001/2006/z600356_s.pdf"). Every link in that region is taken,
+        # since the region exists only to list the files.
+        legacy = soup.select_one('div.support-info__table-wrapper')
+        if legacy is None:
+            hdr = soup.find(id='support-information-section')
+            if hdr is not None:
+                legacy = soup.find(attrs={'aria-labelledby': 'support-information-section'})
+        if legacy is not None:
+            for a in legacy.find_all('a', href=True):
+                href = a['href'].strip()
+                if not re.match(r'https?://', href) or 'downloadSupplement' in href:
+                    continue
+                if href in descriptions:
+                    continue
+                name = unquote(urlparse(href).path.rsplit('/', 1)[-1])
+                urls.append({'url': href, 'filename': name} if name else {'url': href})
+                descriptions[href] = name or href
+
         summary = ''
-        section = soup.select_one('section.article-section__supporting')
+        section = soup.select_one('section.article-section__supporting') or legacy
         if section is not None:
             clone = BeautifulSoup(str(section), 'html.parser')
-            for el in clone.select('h2, div.extra-links, script, style'):
+            for el in clone.select('h2, div.extra-links, script, style, p.disclaimer_text'):
                 el.decompose()
             lines = []
             for node in clone.find_all(['p', 'td', 'div']):

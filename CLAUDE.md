@@ -938,6 +938,14 @@ metadata.json 可能对同一篇论文给出不同的标题**。J-STAGE 正是�
   md 392 行、20 图、`paper.pdf` 8.61 MB。⚠️ 这 5 个文件**裸请求全是 403**，
   所以回退到标签页是正常路径，不是故障
 
+#### ❌ 老文章的补充材料是一条外链，不是 `downloadSupplement`
+
+用户报告 `10.1002/ange.200600356`（Angewandte 2006）补充材料 0 个。页面上没有 `downloadSupplement` 链接，
+"Supporting Information" 折叠区（`div.support-info__table-wrapper`，标题 `#support-information-section`）里只有一句
+"available on the WWW under http://www.wiley-vch.de/contents/jc_2001/2006/z600356_s.pdf"。现在这个区域里的外链都当补充材料
+（区域本来只为列文件存在），文件名取 URL 末段；md 的说明段也读这个区域，出版商的免责声明（`p.disclaimer_text`）不再印进去。
+✅ `supplemental--z600356_s.pdf` 0.62 MB（PDF 1.3、5 页，request 层直接下载），md 173 行；本机 8 份 Wiley 存档离线对照只有这篇多出文件
+
 ### ACS (`10.1021`, pubs.acs.org)
 
 - Silverchair 平台，服务端渲染，无正文 API：元数据来自 `<meta name="citation_*">`，
