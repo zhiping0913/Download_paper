@@ -2411,6 +2411,9 @@ Navigator.prototype 上: function get webdriver() { [native code] }
   （"Figure 4."）—— 两者以前都是「图下了/在页面上，md 里没有」
 - 📌 离线重渲染：`tools/rerender_cambridge_md.py --root DIR`，只重算 Abstract 与 Article Text 两段
   （其余段落、主流程并入的 Crossref 参考文献原样保留），已下载的图换成本地文件名；不是 Cambridge 的页面跳过
+- ❌ **附录的正文可以在嵌套的 `div.sec` 里**（用户报告 `10.1017/s0022377824000345`：`div.app#app1 > div.sec#sec6a > h4 + p`）。
+  后置段只把 `div.app` 本身排进节列表，而每节只读直接子元素，于是 md 只剩标题 `### Appendix A. Precession frequency`；
+  B/C/D 的小节（B.1、C.1.1…）同样整段丢失。现在后置段的每个节点连同里面的 `div.sec` 一起排进去（同正文）。该篇 669 → 1067 行
 - 顺带：显示公式的 `span.tex-math` 也可能是 `\[ … \]`，以前被包成 `$$ \[ … \] $$`，现在剥掉
 
 - ⚠️ **同一个 URL 会答出两份不同的文档，而请求里看不出区别**。实测

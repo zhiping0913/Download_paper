@@ -388,6 +388,16 @@ class CambridgeHandler(PublisherHandler):
             body_div.find_all('div', class_=re.compile(r'^sec\b')))
         _BACK_SECTION_CLASSES = ('ack', 'app', 'notes', 'supplementary-material')
         back_div = soup.find('div', class_='back')
+
+        def _add_back(node):
+            # ❌ An appendix can hold its text in nested <div class="sec">s
+            # (Appendix A of 10.1017/s0022377824000345: app1 > sec6a > h3 + p),
+            # and the per-section loop reads direct children only -- the md got
+            # the heading "Appendix A. Precession frequency" and nothing under
+            # it. Nested secs are queued as their own sections, as in the body.
+            section_nodes.append(node)
+            section_nodes.extend(node.find_all('div', class_=re.compile(r'^sec\b')))
+
         if back_div:
             for child in back_div.children:
                 if not hasattr(child, 'name') or child.name != 'div':
@@ -396,16 +406,16 @@ class CambridgeHandler(PublisherHandler):
                 # Descend into appendix-group wrapper
                 if 'app-group' in classes:
                     for app in child.find_all('div', class_='app', recursive=False):
-                        section_nodes.append(app)
+                        _add_back(app)
                     continue
                 # Section if it's a sec wrapper or any known back-matter class
                 if (any(re.match(r'^sec\b', c) for c in classes)
                         or any(c in classes for c in _BACK_SECTION_CLASSES)):
-                    section_nodes.append(child)
+                    _add_back(child)
                     continue
                 # Fallback: include any direct-child div with an h2/h3 heading
                 if child.find(['h2', 'h3', 'h4', 'h5', 'h6'], recursive=False):
-                    section_nodes.append(child)
+                    _add_back(child)
 
         for sec in section_nodes:
             sec_id = sec.get('id', '')
