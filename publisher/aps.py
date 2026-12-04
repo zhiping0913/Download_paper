@@ -151,7 +151,7 @@ def _extract_abstract_from_abstract_html(html_content: str) -> str:
                 paragraphs = content_div.find_all('p', recursive=False)
                 # ❌ Every paragraph, not the first: a structured abstract is
                 # one <p> per part (Background / Purpose / Methods / Results /
-                # Conclusions, 10.1103/PhysRevC.101.044611) and the md kept only
+                # Conclusions, 10.1103/PhysRevC.102.064610) and the md kept only
                 # "Background". Figure-band text is still skipped.
                 kept = [str(p) for p in paragraphs
                         if len(p.get_text(' ', strip=True)) > 50

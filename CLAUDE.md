@@ -2368,7 +2368,7 @@ Navigator.prototype 上: function get webdriver() { [native code] }
   悄悄变得不可离线重建 —— 落盘文件是交接接口，不是缓存
 - 落在 `/abstract/{doi}` 的文章**不会 XHR 正文**，那时捕获理应为空，
 - ❌ **结构化摘要只留了第一段**：`_extract_abstract_from_abstract_html` 返回第一个够长的 `<p>`，而 PRC 的摘要是
-  一段一个部分（Background / Purpose / Methods / Results / Conclusions，`10.1103/PhysRevC.101.044611`），md 里只剩
+  一段一个部分（Background / Purpose / Methods / Results / Conclusions，`10.1103/PhysRevC.102.064610`），md 里只剩
   Background。现在取全部段落（仍跳过以 "Figure" 开头的）。本机 91 个 APS 页面里只有这 1 篇是多段摘要
   `_fetch_fulltext_json()` 的页面内请求仍然是答案，不能删
 - **正文页上已没有 `page.evaluate`**：元数据（`citation_*`、description、
