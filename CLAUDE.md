@@ -955,6 +955,9 @@ metadata.json 可能对同一篇论文给出不同的标题**。J-STAGE 正是�
   一致时才采信
 - `div.fig-modal` / `div.table-modal` 是灯箱副本，会重复整段图注和脚注，要删
 - 不能用「跳到下一个 h2」来切段：摘要 h2、正文、各个后置 h2 是**同级兄弟**，而
+- ❌ **表注可以是 `div.table-wrap-foot` 里的裸 `<p>`、没有 `div.fn`**（pubs.acs.org 上的 JASMS，
+  `10.1007/s13361-016-1377-1`：Table 1 怎么算出来的那段说明没进 md）。`_render_float_notes` 现在也取它们；
+  本机 43 篇 ACS 离线对照：6 篇各多出表注，其余逐字节相同
   正文自己没有 h2，那样会把整篇论文丢掉。改为按标记直接删除不需要的小节
 
 ### PDF 下载顺序（有头 / 无头）
@@ -1102,6 +1105,24 @@ movingimage 的播放器 `iframe[data-src="//e.video-cdn.net/watch?video-id=…"
 - 📌 本机 594 个 Springer/Nature 页面里还有 7 篇带这种视频（共 34 个，`10.1038/s41598-…` 一篇就有 20 个），以前全部漏下
 - ❌ 顺带修掉：补充材料 `request` 层成功后直接 `break`，**跳过了 `DP_SUPPLEMENTAL_MAX_BYTES` 判断**。上限判断现在是一个
   `_enforce_cap()`，每条成功路径都调
+
+### Nature/Springer：框（Box）里的插图会让图号整体错位
+
+用户问「别的出版商有没有 Cambridge 附录那种漏段」之后，对本机 452 个产出做了逐段比对（页面里每个长段落是否出现在 md 里），
+Nature 这一家查出两个真问题，都在 `10.1038/s41578-019-0124-1`（综述，带 Box 1–3）上：
+
+- ❌ **Box 2、Box 3 整段消失，Fig. 2 印在它们的位置上**。正文是用正则切块的，插图块的正则是
+  `c-article-section__figure … (.*?)</figure></div>`；Box 里的插图也是 `div.c-article-section__figure`，
+  **但没有 `<figure>`**，于是非贪婪匹配一路跑到下一张真图的 `</figure>`，中间的东西全被当成"图里的内容"跳过。
+  现在匹配体不能跨过另一个插图 div 的开头（判据是**精确的类名 token**：真图自己的子元素
+  `__figure-item` / `__figure-description` 不能挡住它 —— 第一版就因此把全部真图弄丢了）。
+  Box 插图另作一块，输出 `![](…)`（无 alt：它没有图号和图注）
+- ❌ **更隐蔽的：Fig. 3–8 下面印的是别的图**。下载槽位按页面上**所有**图片编号（Box 插图 Figa/b/c、Scheme、
+  graphical abstract 都占槽位），而 md 里把远程图换成本地文件是「URL 里的 Fig3 → 槽位 3」—— 于是 Fig. 3 下面是 Figb、
+  Fig. 5 下面是 Fig2。现在先按 **URL 的文件名**匹配本地文件（下载时保留了它），槽位只作兜底，且槽位文件名写着别的
+  `FigN` 时拒绝。本机 84 篇 Nature/Springer 离线新旧对照：73 篇不变，其余全是改进 —— 除这篇外还有 3 篇图被错配
+  （`s11581-021-04099-6` 的 Scheme、`s10053-021-…` 与 `s11082-018-1377-4` 的 Figa）
+- ⚠️ 既有存档的 md 不会自己变，要重跑或离线重渲染
 
 ### 「下载完成」只有一个判据（`complete_downloads_in`）
 
@@ -2346,6 +2367,9 @@ Navigator.prototype 上: function get webdriver() { [native code] }
 - ⚠️ 两条路都要**照常落盘**（`_cache_json`）。复用捕获时若跳过写文件，产出目录就
   悄悄变得不可离线重建 —— 落盘文件是交接接口，不是缓存
 - 落在 `/abstract/{doi}` 的文章**不会 XHR 正文**，那时捕获理应为空，
+- ❌ **结构化摘要只留了第一段**：`_extract_abstract_from_abstract_html` 返回第一个够长的 `<p>`，而 PRC 的摘要是
+  一段一个部分（Background / Purpose / Methods / Results / Conclusions，`10.1103/PhysRevC.101.044611`），md 里只剩
+  Background。现在取全部段落（仍跳过以 "Figure" 开头的）。本机 91 个 APS 页面里只有这 1 篇是多段摘要
   `_fetch_fulltext_json()` 的页面内请求仍然是答案，不能删
 - **正文页上已没有 `page.evaluate`**：元数据（`citation_*`、description、
   通讯作者邮箱）和 PDF 按钮都改从 `get_page_html()` 解析 —— 这些全是服务端渲染的
@@ -2535,6 +2559,8 @@ Navigator.prototype 上: function get webdriver() { [native code] }
   `path-from-xml` / `silverchair-cdn` 在 md 里各 **0 处**、10 处 "SI Appendix" 作为
   文字保留，419 行
 - ✅ 回归：另一篇 OUP 存档（`ptep/pts067`）新旧逐行 diff **只有 1 处**，正是那条被
+- ❌ **表注在 `div.table-wrap-foot` 里**（MNRAS `10.1093/mnras/stx2680`："Notes. NFW: … a Adopted when …"），
+  而 `_table_to_md` 只找 `div.table-footer`，两张表的注全丢。现在两种都认；本机 14 篇 OUP 离线对照只多出表注
   改成纯文字的补充材料链接 —— 其余 87 KB 正文逐字节相同
 
 ### ACM (`10.1145`, dl.acm.org)

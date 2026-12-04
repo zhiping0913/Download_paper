@@ -149,14 +149,16 @@ def _extract_abstract_from_abstract_html(html_content: str) -> str:
             if content_div:
                 # 提取所有段落
                 paragraphs = content_div.find_all('p', recursive=False)
-                if paragraphs:
-                    # 获取第一个真正的段落（跳过figure-band等非文本内容）
-                    for p in paragraphs:
-                        text = p.get_text(' ', strip=True)
-                        if text and len(text) > 50 and 'Figure' not in text:  # 有意义的长度
-                            # 转换为HTML（包含MathML等）以便后续处理
-                            result = str(p)
-                            return result
+                # ❌ Every paragraph, not the first: a structured abstract is
+                # one <p> per part (Background / Purpose / Methods / Results /
+                # Conclusions, 10.1103/PhysRevC.101.044611) and the md kept only
+                # "Background". Figure-band text is still skipped.
+                kept = [str(p) for p in paragraphs
+                        if len(p.get_text(' ', strip=True)) > 50
+                        and not p.get_text(' ', strip=True).startswith('Figure')]
+                if kept:
+                    # HTML (MathML included) for the shared conversion later
+                    return '\n'.join(kept)
 
                 # 如果没有段落，尝试获取整个content的文本
                 text = content_div.get_text(' ', strip=True)

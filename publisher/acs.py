@@ -960,6 +960,15 @@ class ACSHandler(PublisherHandler):
             text = cls._text_md(fn)
             if text:
                 notes.append(f"- {text}")
+        # ❌ A table note can also be bare <p>s in div.table-wrap-foot, with
+        # no div.fn (JASMS on pubs.acs.org, 10.1007/s13361-016-1377-1): the
+        # paragraph explaining how Table 1 was computed never reached the md.
+        for foot in node.select('div.table-wrap-foot'):
+            for p in foot.find_all('p'):
+                if p.find_parent('div', class_='fn') is None:
+                    text = cls._text_md(p)
+                    if text:
+                        notes.extend(['', text] if notes else [text])
         return notes + [''] if notes else []
 
     @classmethod

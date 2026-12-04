@@ -638,12 +638,29 @@ class NatureHandler(PublisherHandler):
         main_content_html = str(main_content_div)
 
         # Match figure blocks first so the paragraph regex doesn't grab their inner <p>.
+        # ❌ A box illustration is also a div.c-article-section__figure, but
+        # with no <figure>: the lazy match ran on to the *next* figure's
+        # </figure> and swallowed everything between -- 10.1038/s41578-019-0124-1
+        # lost Box 2 and Box 3 whole, with Fig. 2 printed in their place. The
+        # body may not cross the start of another figure div.
+        # ⚠️ The guard is the exact class token: a real figure's own children
+        # are c-article-section__figure-item / -description, which must not
+        # stop it.
+        _FIG_OPEN = r'<div[^>]*class="[^"]*c-article-section__figure[^"]*"[^>]*>'
+        _FIG_TOKEN = r'<div[^>]*class="(?:[^"]*\s)?c-article-section__figure(?=[\s"])'
         figure_matches = list(re.finditer(
-            r'<div[^>]*class="[^"]*c-article-section__figure[^"]*"[^>]*>(.*?)</figure>\s*</div>',
+            _FIG_OPEN + r'((?:(?!' + _FIG_TOKEN + r').)*?)</figure>\s*</div>',
             main_content_html,
             re.DOTALL,
         ))
         figure_spans = [(m.start(), m.end()) for m in figure_matches]
+        # The box illustrations themselves: an image, no caption.
+        illustration_matches = [
+            m for m in re.finditer(
+                r'<div[^>]*class="[^"]*c-article-section__illustration[^"]*"[^>]*>.*?(?:</picture>|<img\b[^>]*>)',
+                main_content_html, re.DOTALL)
+            if not any(s <= m.start() < e for s, e in figure_spans)
+        ]
 
         def _inside_figure(pos: int) -> bool:
             return any(s <= pos < e for s, e in figure_spans)
@@ -677,6 +694,8 @@ class NatureHandler(PublisherHandler):
         for match in table_matches:
             ordered_items.append((match.start(), match.group(0)))
         for match in figure_matches:
+            ordered_items.append((match.start(), match.group(0)))
+        for match in illustration_matches:
             ordered_items.append((match.start(), match.group(0)))
 
         ordered_items.sort(key=lambda item: item[0])
@@ -843,6 +862,20 @@ class NatureHandler(PublisherHandler):
                 return ""
 
             stripped = paragraph_html.strip()
+
+            # Box illustration (see extract_paragraphs_from_html_content): just
+            # the image, no alt -- it has no caption or number of its own.
+            if re.match(r'<div[^>]*class="[^"]*c-article-section__illustration', stripped):
+                ill = BeautifulSoup(stripped, 'html.parser')
+                src = ''
+                source = ill.find('source')
+                if source and source.get('srcset'):
+                    src = source['srcset'].split(',')[0].strip().split()[0]
+                elif ill.find('img'):
+                    src = ill.find('img').get('src', '')
+                if src.startswith('//'):
+                    src = 'https:' + src
+                return f"![]({src})" if src else ""
 
             # Handle headings: route through the shared MathJax pipeline so
             # inline math / italics / sup-sub inside a title survive
@@ -1475,15 +1508,22 @@ class NatureHandler(PublisherHandler):
 
             # Extract figure number from URL (e.g., Fig1, Fig2, Fig10)
             fig_match = re.search(r'[Ff]ig(?:ure)?[\s_]?(\d+)', image_url)
+
+            # ❌ The download slot is an index over *every* image, box
+            # illustrations (Figa/Figb…) included, so "Fig3 in the URL → slot 3"
+            # put Figb under Fig. 3 and Fig2 under Fig. 5 (10.1038/s41578-019-0124-1).
+            # The saved file keeps the URL's basename, so match on that first,
+            # and never accept a slot whose file names a different figure.
+            base = image_url.split('?', 1)[0].rsplit('/', 1)[-1]
+            if base in figure_filenames.values():
+                return f"![{alt_text}]({base})"
             if not fig_match:
                 return match.group(0)
-
             fig_num = fig_match.group(1)
-            # Try to find matching filename - check both with and without padding
-            local_filename = figure_filenames.get(fig_num)
-            if not local_filename:
-                # Try finding by index
-                local_filename = figure_filenames.get(str(int(fig_num)))
+            local_filename = figure_filenames.get(fig_num) or figure_filenames.get(str(int(fig_num)))
+            other = re.search(r'Fig([0-9A-Za-z]+)_', local_filename or '')
+            if other and other.group(1) != fig_num:
+                local_filename = None
 
             if local_filename:
                 return f"![{alt_text}]({local_filename})"

@@ -510,7 +510,11 @@ class OupHandler(PublisherHandler):
 
         # Footer / notes (e.g. <div class="table-footer">)
         footer_md = ''
-        footer = table_wrap.find('div', class_='table-footer')
+        # ❌ MNRAS (and other Silverchair journals) put the notes in
+        # div.table-wrap-foot, not div.table-footer: 10.1093/mnras/stx2680 lost
+        # "Notes. NFW: … a Adopted when …" under both of its tables.
+        footer = (table_wrap.find('div', class_='table-footer')
+                  or table_wrap.find('div', class_='table-wrap-foot'))
         if footer:
             footer_md = cls._convert_oup_fragment_to_md(str(footer))
 
