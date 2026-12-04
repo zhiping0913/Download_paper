@@ -226,6 +226,10 @@ UChicago、前缀没变，落地在 `journals.uchicago.edu/doi/10.1093/…`，�
 - ⚠️ 不写回 `os.environ`：起的 Chrome 会继承环境，不认 `socks5h`。必须按 http/https 给键，不能给 `all` ——
   requests 在重定向时会重读环境，把缺的那个键又补成 `socks://`
 - 依赖 PySocks（`requests[socks]`）
+- ❌ **环境变量是终端打开那一刻的快照，Chrome 读的是实时的系统代理**。隧道换了端口（11086 → 11087）之后，
+  Crossref、图片、补充材料的 requests 全是 `Connection refused`，而浏览器照常（图片回退到浏览器才拿到）。
+  现在环境变量指向的**本机**代理端口没人监听时，改用当前 GNOME 系统代理（`gsettings`，Chrome 跟的就是它），
+  系统设为不走代理就直连（`''`，重定向时 requests 也不会再从环境里补回去），并打印一行说明。远端代理连不上照常报错
 
 ## 目录名怎么清洗（`_clean_title_for_directory`）
 
