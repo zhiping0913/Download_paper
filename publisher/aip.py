@@ -1554,12 +1554,18 @@ class AIPHandler(PublisherHandler):
             print(f"  ⚠️  Cadmore 请求失败（{alt}）: {type(e).__name__}: {str(e)[:120]}")
             return '', ''
 
+        # ⚠️ The payload is JSON inside a JS string, so the URL's '&' arrive
+        # as '&' (10.1063/5.0003114). Stopping at the first backslash
+        # kept only '?sv=2018-03-28' -- the SAS signature was cut off and the
+        # blob answered 401. Escapes are part of the value; only an unescaped
+        # quote (or the '\"' that closes it) ends it.
         def field(name):
-            fm = re.search(r'\\?"' + name + r'\\?":\\?"(https://[^"\\]+)', payload)
+            fm = re.search(r'\\?"' + name + r'\\?":\\?"(https://(?:[^"\\]|\\u[0-9a-fA-F]{4}|\\/)+)',
+                           payload)
             if not fm:
                 return ''
-            return (fm.group(1).encode().decode('unicode_escape')
-                    .replace('&amp;', '&'))
+            val = re.sub(r'\\u([0-9a-fA-F]{4})', lambda m: chr(int(m.group(1), 16)), fm.group(1))
+            return val.replace('\\/', '/').replace('&amp;', '&')
         return field('Download'), field('Source')
 
     @classmethod

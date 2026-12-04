@@ -1303,6 +1303,10 @@ AIP `10.1063/5.0321661` 六个 7–10 MB 的视频，本仓还见过 200+ MB 的
   → 重定向到播放器壳页，壳页里写着 `play.cadmore.media/_player/<guid>` 和 `cadmoreLoadToken` → 那个 payload 的 JSON 里有
   **`Download`**（作者上传的原始 mp4，blob 存储的签名 URL，几小时有效）和 **`Source`**（Cloudflare Stream 的 m3u8）
 - 📌 **优先取 `Download`**：普通文件、作者自己的字节，走常规下载阶梯；没有它才用 m3u8，交给 yt-dlp（见下面「嵌入播放器的补充视频」）
+- ❌ **`Download` 里的 `&` 是 `\u0026`**（用户报告 `10.1063/5.0003114`，7 个视频全 401）：payload 是塞在 JS 字符串里的 JSON，
+  取值的正则遇到反斜杠就停，于是 URL 只剩 `?sv=2018-03-28`，SAS 签名整个丢了，blob 回 `401 application/xml`，后面各层白跑。
+  现在转义序列（`\uXXXX`、`\/`）算值的一部分、取出后再解码。`10.1063/5.0206434` 的 payload 恰好没有这种转义，所以当时没暴露。
+  ✅ 改后 7/7 走 request 层直接下载（6.4–10.0 MB，`file` 全答 MP4），md 1068 行
 - ⚠️ **access code 会过期**：11 月存档里的那批已被拒（`Unauthorized.`），所以只能在运行时解析，离线重放不行
 - 文件名用 Cadmore 的 id（`10.1063_5.0206434.1.mp4`），说明写成 `Multimedia N (FIG. k)`（取前面最近的图号）
 - ✅ 实测 `10.1063/5.0206434`：5/5 取到原始文件、走 request 层直接下载（4.45–9.64 MB，ffprobe：H.264，1080p 三个 + 756p 两个，
