@@ -591,6 +591,7 @@ def convert_to_markdown(self, metadata, article_text, **kwargs) -> str
     },
     "links": {
         "pdf_url": str,
+        "pdf_fallback_urls": [str],   # 可选：同一篇的其它 PDF（如 UFN 英文版），主 PDF 失败后依次尝试
         "figure_urls": {
             "fig_1": {
                 "url": str,

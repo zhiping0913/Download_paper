@@ -3394,6 +3394,10 @@ md 里 `:::` 围栏、`{#…}`、`[^`、裸 `<table>`、`_small`、"Google Schol
   `title='Динамика и излучение…' body=2799` 就是它）。老文章则正常：
   `https://ufn.ru/ufn60/ufn60_10/Russian/r6010a.pdf` HEAD 200 +
   `application/pdf`
+- 📌 **俄文 PDF 下不来时回退到英文版 PDF**（用户报告 `10.3367/UFNr.2022.12.039297`）：英文页没有
+  `citation_pdf_url`，但有页面自己的下载按钮 `a.file-link.pdf`（`/ufn2023/ufn2023_3/ufn233b.pdf`），
+  handler 把它放进 `links['pdf_fallback_urls']`。主流程是通用的：主 PDF 整轮重试失败后按顺序试备选，
+  成功的那个写进 `metadata.json` 的 `pdf_link`。⚠️ 代价是先烧完俄文那一轮重试预算才轮到英文版
 - 📌 这解释了为什么 2023 那篇会把整轮重试预算烧在 PDF 上。**判据看字节不看状态码**
   这条核心原则在这里正是要点；要省掉这笔开销，可以在 handler 里对 `citation_pdf_url`
   先做一次 HEAD（和 iphy 的补充材料同一手法），`text/html` 就当没有 PDF ——

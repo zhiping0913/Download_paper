@@ -2065,16 +2065,32 @@ async def _download_all_resources(
                 # to need its own in-page fetch here because get_pdf_url handed
                 # back a viewer URL that no navigation could download; it
                 # returns /stampPDF/getPDF.jsp instead, which serves the bytes.
-                pdf_result = await retry_download(
-                    download_pdf,
-                    download_page, pdf_url, output_dir, pdf_filename,
-                    download_context, force_headed,
-                    # Keyword, not positional: retry_download forwards
-                    # *args straight through, so an extra positional here
-                    # would land on the wrong parameter.
-                    referer_url=referer_url,
-                    max_retries=DP_MAX_RETRIES, retry_delay=DP_RETRY_DELAY,
-                )
+                # A handler may name other copies of the same paper
+                # (`pdf_fallback_urls`, e.g. UFN's English edition when the
+                # Russian PDF is not served). They are tried in order only
+                # after the primary fails.
+                pdf_fallbacks = [u for u in (links.get('pdf_fallback_urls') or [])
+                                 if u and u != pdf_url]
+                pdf_result = None
+                for i, candidate in enumerate([pdf_url] + pdf_fallbacks):
+                    if i:
+                        print(f"  ↪ 改用备选 PDF（{i}/{len(pdf_fallbacks)}）: {candidate}")
+                    pdf_result = await retry_download(
+                        download_pdf,
+                        download_page, candidate, output_dir, pdf_filename,
+                        download_context, force_headed,
+                        # Keyword, not positional: retry_download forwards
+                        # *args straight through, so an extra positional here
+                        # would land on the wrong parameter.
+                        referer_url=referer_url,
+                        max_retries=DP_MAX_RETRIES, retry_delay=DP_RETRY_DELAY,
+                    )
+                    if pdf_result:
+                        if i:
+                            # metadata.json's pdf_link must name the file
+                            # that is actually on disk.
+                            links['pdf_url'] = candidate
+                        break
                 downloads['pdf'] = pdf_result
             except Exception as e:
                 print(f"⚠️  PDF下载失败: {e}")

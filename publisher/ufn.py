@@ -28,13 +28,15 @@ Where the fields come from (both pages carry the same shapes):
   * ``citation_title`` / ``citation_author`` (repeated per author) /
     ``citation_journal_title`` / volume / issue / first-last page / date.
   * ``<p itemprop="articleBody" class="mathjax">`` -- the abstract.
-  * ``citation_pdf_url`` -- **only the Russian page has it**, which is why the
-    PDF is always taken from that side.
+  * ``citation_pdf_url`` -- **only the Russian page has it**, so the Russian
+    PDF is tried first. The English page has a ``a.file-link.pdf`` button
+    instead; that PDF is the fallback when the Russian one cannot be fetched.
 """
 
 from __future__ import annotations
 
 import re
+from urllib.parse import urljoin
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
@@ -241,8 +243,21 @@ class UFNHandler(PublisherHandler):
             'issue': cls._meta(soup, 'citation_issue'),
             'pages': pages,
             'year': year_match.group(0) if year_match else '',
-            'pdf_url': cls._meta(soup, 'citation_pdf_url'),
+            'pdf_url': cls._meta(soup, 'citation_pdf_url') or cls._pdf_button(soup),
         }
+
+    @classmethod
+    def _pdf_button(cls, soup: BeautifulSoup) -> str:
+        """The page's own "pdf" download link (``a.file-link.pdf``).
+
+        📌 The English page declares no ``citation_pdf_url`` but still has this
+        button (``/ufn2023/ufn2023_3/ufn233b.pdf``), so it is how the English
+        PDF is found.
+        """
+        a = soup.select_one('a.file-link.pdf[href]')
+        if not a:
+            return ''
+        return urljoin(cls.SITE_BASE + '/', a['href'].strip())
 
     # ------------------------------------------------------------------
     # Contract
@@ -327,6 +342,13 @@ class UFNHandler(PublisherHandler):
         other = english if russian else {}
 
         self._pdf_url = (russian.get('pdf_url') or english.get('pdf_url') or '')
+        # ❌ Some Russian PDFs cannot be downloaded (for recent issues ufn.ru
+        # answers the Russian PDF URL with the article page), while the
+        # English one can. The English PDF is the fallback the main flow tries
+        # after the Russian one fails -- the Russian edition stays first
+        # because it is the record.
+        pdf_fallbacks = [u for u in (english.get('pdf_url'),)
+                         if u and u != self._pdf_url]
 
         # 📌 Pin the record edition's URL so metadata.json's `link` does not
         # depend on which DOI was typed. The other edition is still recorded,
@@ -373,12 +395,15 @@ class UFNHandler(PublisherHandler):
         print(f"  ✓ 摘要: 俄 {len(metadata['_abstract_ru'])} / "
               f"英 {len(metadata['_abstract_en'])} 字符")
         print(f"  ✓ PDF: {self._pdf_url or '(未取到)'}")
+        for u in pdf_fallbacks:
+            print(f"  ↪ PDF 备选（英文版）: {u}")
         print("  ℹ️  UFN 按 abstract-only 处理：站点不提供 HTML 正文")
 
         return {
             'metadata': metadata,
             'links': {
                 'pdf_url': self._pdf_url,
+                'pdf_fallback_urls': pdf_fallbacks,
                 'figure_urls': {},
                 'supplemental_urls': [],
                 'supplemental_descriptions': {},
