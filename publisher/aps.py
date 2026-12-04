@@ -640,8 +640,8 @@ class APSHandler(PublisherHandler):
         url_doi = url_doi or self.doi_from_url(getattr(self, '_landing_url', '') or '')
         return url_doi or doi or self.doi or ''
 
-    def _supplemental_from_capture(self, page, doi: str):
-        """Read the supplemental listing out of the preload capture.
+    async def _supplemental_listing(self, page, doi: str):
+        """The supplemental listing: from the capture, else asked for.
 
         The article page fetches ``/{prefix}/supplemental/{doi}`` itself while
         loading, and the answer is a small, clean JSON::
@@ -665,20 +665,27 @@ class APSHandler(PublisherHandler):
         """
         target = self._url_doi(page, doi)
         body = self.captured_api(f'/supplemental/{target}') if target else ''
-        if not body:
-            # Say it. A silent return here is indistinguishable in the log
-            # from "the supplemental step never ran", which is the one thing
-            # a reader needs to tell apart when a paper's files go missing.
-            print("  ℹ️  预载捕获里没有 supplemental 响应 —— 该文章没有补充材料"
-                  "（未访问 supplemental 页面）")
-            return [], {}, ''
-        try:
-            payload = json.loads(body)
-        except Exception:
-            print("  ⚠️  supplemental 捕获无法解析为 JSON，按无补充材料处理")
-            return [], {}, ''
+        payload = None
+        if body:
+            try:
+                payload = json.loads(body)
+            except Exception:
+                print("  ⚠️  supplemental 捕获无法解析为 JSON，改为主动请求")
+        source = '预载捕获'
         if not isinstance(payload, dict):
-            return [], {}, ''
+            # ❌ The capture used to be the authority ("no response = no
+            # supplemental material"), but the page's own XHR is not always
+            # caught -- a slow or dropped request on the network side and the
+            # paper silently lost its files. So a miss is not an answer: ask
+            # the endpoint once, from inside the page, like the fulltext.
+            payload = await self._fetch_api_json(page, f'supplemental/{target}',
+                                                 'supplemental') if target else None
+            source = '主动请求'
+            if payload is None:
+                return [], {}, ''
+            if payload == {}:
+                print("  ℹ️  supplemental 接口答 404 —— 该文章没有补充材料")
+                return [], {}, ''
 
         self._cache_json(payload, 'supplemental.json')
 
@@ -699,10 +706,9 @@ class APSHandler(PublisherHandler):
 
         summary_md = _supplemental_summary_md(payload.get('description') or '')
         if links:
-            print(f"  ♻️  补充材料复用预载捕获：{len(links)} 个文件"
-                  f"（未访问 supplemental 页面）")
+            print(f"  ♻️  补充材料（{source}）：{len(links)} 个文件")
         else:
-            print("  ℹ️  预载捕获里没有补充材料条目 —— 该文章没有补充材料")
+            print(f"  ℹ️  supplemental（{source}）里没有文件条目 —— 该文章没有补充材料")
         return links, {}, summary_md
 
     def _cache_fulltext_json(self, payload: dict) -> None:
@@ -754,6 +760,70 @@ class APSHandler(PublisherHandler):
         print(f"  ♻️  fulltext 复用预载捕获（{len(body):,} 字符，未重复请求）")
         self._cache_fulltext_json(payload)
         return payload
+
+    async def _fetch_api_json(self, page, path: str, what: str):
+        """GET ``/{prefix}/{path}`` as JSON from inside the article page.
+
+        Same-origin and on the session that rendered the article, so it needs
+        no credentials of its own; falls back to the context's request API.
+        Returns the payload, ``{}`` for a 404 (a real answer: "there is none"),
+        or None when no answer could be had -- which the caller must report,
+        not read as "none".
+        """
+        if page is None:
+            print(f"  ⚠️  没有页面可用，无法主动请求 {what}")
+            return None
+        url = f"https://journals.aps.org/{self.journal_prefix}/{path}"
+        print(f"  ↪ 主动请求 {what}: /{self.journal_prefix}/{path}")
+        payload = None
+        try:
+            payload = await evaluate_with_timeout(
+                page,
+                ("""async (url) => {""" + INPAGE_ABORT_JS + """
+                    try {
+                        const r = await fetch(url, {
+                            method: 'GET',
+                            credentials: 'include',
+                            signal: __dpAbort(__MS__),
+                            headers: {'Accept': 'application/json'},
+                        });
+                        if (!r.ok) return {__err: 'status ' + r.status};
+                        const ct = r.headers.get('content-type') || '';
+                        if (ct.indexOf('json') === -1) {
+                            return {__err: 'content-type ' + ct};
+                        }
+                        return await r.json();
+                    } catch (e) {
+                        return {__err: String(e)};
+                    }
+                }""").replace('__MS__', inpage_abort_ms()),
+                url,
+                what=f'APS {what} in-page fetch',
+            )
+        except Exception as exc:
+            print(f"  ⚠️  {what} in-page fetch 异常: {type(exc).__name__}: {str(exc)[:120]}")
+            payload = None
+        if isinstance(payload, dict) and payload.get('__err'):
+            err = payload['__err']
+            if err.startswith('status 404'):
+                return {}
+            print(f"  ⚠️  {what} in-page fetch 失败: {err}")
+            payload = None
+        if payload is None:
+            try:
+                resp = await page.context.request.get(
+                    url, headers={'Accept': 'application/json', 'Referer': url},
+                    timeout=60000)
+                if resp.status == 404:
+                    return {}
+                if not resp.ok:
+                    print(f"  ⚠️  {what} 返回 {resp.status}")
+                    return None
+                payload = await resp.json()
+            except Exception as exc:
+                print(f"  ⚠️  {what} 请求失败: {type(exc).__name__}: {str(exc)[:120]}")
+                return None
+        return payload if isinstance(payload, dict) else None
 
     async def _fetch_fulltext_json(self, page, doi: str) -> dict:
         """Actively fetch the APS fulltext JSON for *doi*.
@@ -1027,28 +1097,14 @@ class APSHandler(PublisherHandler):
         actual_doi = self.doi or doi
         if actual_doi:
             try:
-                # The capture is the authority when there IS one: the article
-                # page fetches the supplemental listing itself, so "no such
-                # response" means the article has no supplemental material.
-                # Visiting /supplemental/{doi} to be told the same thing costs
-                # a navigation away from the article and a scrape of APS's
-                # "Not Found" page.
-                #
-                # The page fetches this endpoint for itself on every load, so
-                # the capture is the answer: files when it has them, none when
-                # it does not. No second visit either way.
-                #
-                # ⚠️ An empty capture is reported rather than papered over. It
-                # means the page load itself did not get far enough to fetch
-                # anything -- on a challenged run every response is the
-                # interstitial -- and the whole extraction is degraded, not
-                # just this step. Visiting /supplemental/{doi} from such a
-                # session would only collect the same interstitial.
-                if not getattr(self, '_captured_api', None):
-                    print("  ⚠️  预载捕获为空（页面多半没加载完），"
-                          "本次按没有补充材料处理")
+                # The page fetches the supplemental listing itself while it
+                # loads; that capture is used when it is there. Its absence is
+                # NOT an answer -- the XHR can be missed on a bad network -- so
+                # the endpoint is then asked once, in-page (a fetch, not a
+                # navigation: the article page stays where it is). A 404 is
+                # "no supplemental material"; no answer at all is reported.
                 supp_links, supp_descriptions, supp_summary = \
-                    self._supplemental_from_capture(page, actual_doi)
+                    await self._supplemental_listing(page, actual_doi)
                 links['supplemental_urls'] = supp_links
                 links['supplemental_descriptions'] = supp_descriptions
                 if supp_summary:
