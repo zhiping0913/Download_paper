@@ -33,6 +33,11 @@ from pathlib import Path
 from datetime import datetime
 from urllib.parse import unquote, urljoin, urlparse
 from playwright.async_api import async_playwright
+try:
+    import yt_dlp  # embedded supplement videos (HLS), see _download_stream_video
+except ImportError as e:
+    raise ImportError("缺少 yt-dlp（下载嵌入播放器的补充视频要用）：pip install yt-dlp "
+                      "或 pip install -r requirements.txt") from e
 from chrome_session import (
     chrome_password_store_args,
     HEADLESS_PROFILE_NAME,
@@ -3360,11 +3365,6 @@ def _download_stream_video(url: str, dest: Path, referer: str = None) -> Path | 
     as ``requests_proxies``: a desktop ``ALL_PROXY=socks://`` is otherwise
     unusable. Best quality: the player offers 288p-720p of the same video.
     """
-    try:
-        import yt_dlp
-    except ImportError:
-        print("    ⚠️  需要 yt-dlp 才能下载流媒体视频（pip install yt-dlp），跳过")
-        return None
     stem = dest.with_suffix('') if dest.suffix.lower() in ('.mp4', '.m3u8') else dest
     opts = {
         'outtmpl': str(stem) + '.%(ext)s',

@@ -1091,7 +1091,7 @@ movingimage 的播放器 `iframe[data-src="//e.video-cdn.net/watch?video-id=…"
 
 - 📌 `NatureHandler._supplemental_videos()` 认这种播放器，条目 `{'url': 播放器地址, 'filename': 'MOESMn.mp4'}`，说明取播放器下方的图注
 - 📌 下载器里 `_is_stream_url()`（video-cdn 播放器或 `.m3u8`）直接交给 `_download_stream_video()`：yt-dlp 取最高画质、
-  ffmpeg 合成 mp4，Referer 用文章页，代理同 `requests_proxies`；按字节判（存下的是网页就丢弃）。需要 `yt-dlp` 与 `ffmpeg`
+  ffmpeg 合成 mp4，Referer 用文章页，代理同 `requests_proxies`；按字节判（存下的是网页就丢弃）。需要 `yt-dlp` 与 `ffmpeg`。⚠️ `yt_dlp` 在主文件顶部 import，没装就启动即报错（提示 `pip install yt-dlp`），不再到下载时静默跳过
 - ✅ 实测：`supplemental--MOESM1.mp4` 18.4 MB，1280×720 H.264 + AAC、78 s；md 里那行图注变成指向本地文件的链接
 - 📌 本机 594 个 Springer/Nature 页面里还有 7 篇带这种视频（共 34 个，`10.1038/s41598-…` 一篇就有 20 个），以前全部漏下
 - ❌ 顺带修掉：补充材料 `request` 层成功后直接 `break`，**跳过了 `DP_SUPPLEMENTAL_MAX_BYTES` 判断**。上限判断现在是一个

@@ -115,6 +115,7 @@ def check_python_packages(c: Checker):
         "magic_compat": "MIME detector",
         "requests": "requests",
         "socks": "PySocks",
+        "yt_dlp": "yt-dlp",
     }
 
     for import_name, pkg_name in packages.items():
