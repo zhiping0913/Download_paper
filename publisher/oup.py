@@ -834,6 +834,11 @@ class OupHandler(PublisherHandler):
                     caption_md = cls._figure_caption_md(child)
                     if caption_md:
                         body_parts.extend([caption_md, ''])
+                    elif child.get('data-content-id'):
+                        # No label to hang the image on ("unf1": an
+                        # unnumbered figure) -- leave a token that
+                        # convert_to_markdown swaps for the image.
+                        body_parts.extend([cls._fig_token(child['data-content-id']), ''])
                     continue
 
                 # Structural wrappers — recurse into them so the content
@@ -870,6 +875,10 @@ class OupHandler(PublisherHandler):
     #   * ptep/pts067      → data-content-id="pts067f1"
     _FIG_CLASS_RE = re.compile(r'\bfig-section\b')
 
+    @staticmethod
+    def _fig_token(content_id: str) -> str:
+        return f"DPOUPFIG{re.sub(r'[^A-Za-z0-9]', '', content_id)}ZZ"
+
     @classmethod
     def _iter_figure_divs(cls, root):
         """Yield every figure container under *root* in document order."""
@@ -890,23 +899,19 @@ class OupHandler(PublisherHandler):
 
         soup = BeautifulSoup(html_content, 'html.parser')
         figures = {}
-        seen_keys = set()
-        fallback_idx = 0
+        seen_ids = set()
 
+        # ❌ The slot is the figure's position in the document, not the
+        # trailing digits of its id. Appendix figures are "figa1".."figa3"
+        # (10.1093/mnras/stw250): their digits collide with body Fig. 1-3, so
+        # they were dropped as duplicates -- captions in the md, no images.
+        # Slots are only the download key; the md label still comes from the
+        # page's own "Figure A1." caption.
         for fig_div in cls._iter_figure_divs(soup):
-            # Figure id may be "fig1" (mnras) or "pts067f1" (ptep) — take the
-            # trailing digit run as the figure number.
             fig_id = fig_div.get('data-content-id') or fig_div.get('data-id') or ''
-            num_match = re.search(r'(\d+)$', fig_id)
-            if num_match:
-                fig_num = num_match.group(1)
-            else:
-                fallback_idx += 1
-                fig_num = str(fallback_idx)
-
-            key = f"fig_{fig_num}"
-            if key in seen_keys:
+            if fig_id and fig_id in seen_ids:
                 continue
+            key = f"fig_{len(figures) + 1}"
 
             download_link = fig_div.find('a', class_='download-slide')
             img_url = ''
@@ -922,10 +927,12 @@ class OupHandler(PublisherHandler):
             if not img_url:
                 continue
 
-            seen_keys.add(key)
+            if fig_id:
+                seen_ids.add(fig_id)
             figures[key] = {
                 'url': img_url,
                 'caption': cls._figure_caption_md(fig_div),
+                'content_id': fig_id,
             }
 
         return figures
@@ -1347,6 +1354,9 @@ class OupHandler(PublisherHandler):
                 caption = (fig_info.get('caption') or '') if isinstance(fig_info, dict) else ''
                 label_match = re.match(r'\*\*([^*]+?)\*\*', caption)
                 if not label_match:
+                    cid = fig_info.get('content_id') if isinstance(fig_info, dict) else ''
+                    if cid:
+                        body_md = body_md.replace(self._fig_token(cid), f'![]({filename})', 1)
                     continue
                 label = label_match.group(1).strip()  # e.g. "Fig. 11.1."
                 body_md = re.sub(
@@ -1355,6 +1365,9 @@ class OupHandler(PublisherHandler):
                     body_md,
                     count=1,
                 )
+
+        # Tokens of unnumbered figures that were not downloaded.
+        body_md = re.sub(r'\n*DPOUPFIG[A-Za-z0-9]+ZZ\n*', '\n\n', body_md or '').strip()
 
         if body_md:
             md_parts.extend(['## Article Text', '', body_md, ''])

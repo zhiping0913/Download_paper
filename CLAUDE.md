@@ -2590,6 +2590,11 @@ Navigator.prototype 上: function get webdriver() { [native code] }
   `path-from-xml` / `silverchair-cdn` 在 md 里各 **0 处**、10 处 "SI Appendix" 作为
   文字保留，419 行
 - ✅ 回归：另一篇 OUP 存档（`ptep/pts067`）新旧逐行 diff **只有 1 处**，正是那条被
+- ❌ **附录的图没下载**（用户报告 `10.1093/mnras/stw250`）：附录正文本来就走正文遍历（图注都在），坏的是下载键 ——
+  图的槽位取 id 末尾的数字，附录图 `figa1–figa3` 和正文 Fig. 1–3 撞成同一个 `fig_1/2/3`，被当重复丢掉。现在槽位按**文档顺序**编
+  （md 里的标签仍取页面自己的 "Figure A1."）。同一个坑还丢了**无图号的图**（`unf1–3`，`10.1093/gji/ggac306`）：它们没有标签可挂，
+  正文遍历留一个 `DPOUPFIGxxxZZ` 占位，`convert_to_markdown` 换成 `![](文件)`，没下到就删掉。
+  本机 14 篇 OUP 离线新旧对照：5 篇多出图（附录图或无图号图），其余不变。✅ stw250 端到端 12 → 15 张图，md 609 行
 - ❌ **表注在 `div.table-wrap-foot` 里**（MNRAS `10.1093/mnras/stx2680`："Notes. NFW: … a Adopted when …"），
   而 `_table_to_md` 只找 `div.table-footer`，两张表的注全丢。现在两种都认；本机 14 篇 OUP 离线对照只多出表注
   改成纯文字的补充材料链接 —— 其余 87 KB 正文逐字节相同
