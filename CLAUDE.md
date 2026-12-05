@@ -3664,7 +3664,7 @@ Chinese Academy of Sciences"，任何 token 都匹配不上，结果一篇本可
 - ⚠️ **PDF 链接只能读落地页的 `citation_pdf_url`**：下载路径里有**第二个 id**
   （文件的，不是文章的 —— `/article/download/247372/225467`），view URL 和 XML 里
   **都没有**它。`view`→`download` 只能拼出文章级路径，所以那是兜底不是正道
-- md 与 metadata 双语并存（同 J-STAGE）：`title` 写「俄文 英文」、`authors` 两套拼接，
+- **俄文是记录**（用户要求）：`title`/`authors`/目录名/md 标题都用俄文，英文挂在 `additional_title` / `additional_author`（同 UFN）；md 里 Аннотация 在前、英文 Abstract 在后。没有俄文时才用英文。⚠️ `--json` 给 `pdf_link` 的直连模式只读 Crossref，而 Crossref 只有英文/音译标题，目录名会是音译（`INTENSIVNAYa…`）
   两种文字搜索都能命中；目录名优先用俄文标题（用户要求），没有才用英文
 - 📌 **新版页面（2026-12，顶部有 "Return to the old design"）只是换了前端皮肤**：URL 还是 `/article/view/<id>`，
   generator 仍是 `Scientific Journals Platform 2.4.9.7`，`citation_*` 和 `/article/xml/` 都在 —— handler 不读页面 DOM，

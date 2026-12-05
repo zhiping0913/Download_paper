@@ -336,19 +336,15 @@ class RCSIHandler(PublisherHandler):
             tag = soup.find('meta', attrs={'name': 'citation_title'})
             en_title = (tag.get('content') or '').strip() if tag else ''
 
-        # Both languages in the searchable fields, the same convention J-STAGE
-        # uses: one metadata.json query hits either spelling.
-        titles = [t for t in (ru_title, en_title) if t]
-        authors = ru_authors + [n for n in en_authors if n not in ru_authors]
-
+        # Russian is the record (title, authors, folder); the English side
+        # rides along under additional_title / additional_author -- the same
+        # convention UFN uses for its translations.
         metadata = {
-            'title': ' '.join(titles),
-            # The folder is named after the Russian title -- the record; the
-            # English one (sometimes only a transliteration) is the fallback.
+            'title': ru_title or en_title,
             '_dir_title': ru_title or en_title,
             '_title_en': en_title,
             '_title_ru': ru_title,
-            'authors': authors,
+            'authors': ru_authors or en_authors,
             '_authors_en': en_authors,
             '_authors_ru': ru_authors,
             'abstract': ru_abstract or en_abstract,
@@ -363,6 +359,12 @@ class RCSIHandler(PublisherHandler):
             'references': self.references_from_xml(xml_text),
             '_keywords': jmeta.get('keywords', []),
         }
+
+        if ru_title and en_title:
+            metadata['additional_title'] = [en_title]
+        if ru_authors and en_authors:
+            metadata['additional_author'] = en_authors
+        authors = metadata['authors']
 
         print(f"  ✓ 标题(en): {en_title[:56]}")
         print(f"  ✓ 标题(ru): {ru_title[:56]}")
@@ -414,14 +416,14 @@ class RCSIHandler(PublisherHandler):
         md: List[str] = []
         en = metadata.get('_title_en') or ''
         ru = metadata.get('_title_ru') or ''
-        md.extend([f"# {en or ru or metadata.get('title') or 'RCSI Article'}", ''])
+        md.extend([f"# {ru or en or metadata.get('title') or 'RCSI Article'}", ''])
         if en and ru:
-            md.extend([f"**Русское название:** {ru}", ''])
+            md.extend([f"**English title:** {en}", ''])
 
-        if metadata.get('_authors_en'):
-            md.extend(['**Authors:** ' + ', '.join(metadata['_authors_en']), ''])
         if metadata.get('_authors_ru'):
             md.extend(['**Авторы:** ' + ', '.join(metadata['_authors_ru']), ''])
+        if metadata.get('_authors_en'):
+            md.extend(['**Authors:** ' + ', '.join(metadata['_authors_en']), ''])
 
         md.extend(['## Publication', ''])
         for key, label in (('journal', 'Journal'), ('volume', 'Volume'),
@@ -434,10 +436,10 @@ class RCSIHandler(PublisherHandler):
 
         en_abstract = (metadata.get('_abstract_en') or '').strip()
         ru_abstract = (metadata.get('abstract') or '').strip()
-        md.extend(['---', '', '## Abstract', '',
-                   en_abstract or ru_abstract or '[No abstract available.]', ''])
+        md.extend(['---', '', '## Аннотация', '',
+                   ru_abstract or en_abstract or '[No abstract available.]', ''])
         if en_abstract and ru_abstract and ru_abstract != en_abstract:
-            md.extend(['## Аннотация', '', ru_abstract, ''])
+            md.extend(['## Abstract', '', en_abstract, ''])
 
         if metadata.get('_keywords'):
             md.extend(['**Keywords:** ' + ', '.join(metadata['_keywords']), ''])
