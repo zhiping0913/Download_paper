@@ -106,6 +106,19 @@ class RCSIHandler(PublisherHandler):
         # and mangles the namespaced ones.
         return BeautifulSoup(xml_text, 'xml') if xml_text else None
 
+    @staticmethod
+    def _flat_text(el) -> str:
+        """Text of a JATS element, with sub/superscripts kept attached.
+
+        ⚠️ ``get_text(' ')`` puts a space at every tag boundary, so
+        ``C<sub>180</sub>`` came out as "C 180" in titles, abstracts and the
+        folder name. Joining with '' is safe here: word breaks in JATS are
+        real whitespace in the text nodes, not tag boundaries.
+        """
+        if el is None:
+            return ''
+        return re.sub(r'\s+', ' ', el.get_text('')).strip()
+
     @classmethod
     def titles_from_xml(cls, xml_text: str) -> Tuple[str, str]:
         """``(english, russian)`` article titles.
@@ -124,9 +137,7 @@ class RCSIHandler(PublisherHandler):
             return '', ''
         en_el = group.find('article-title')
         ru_el = group.find('trans-title')
-        en = en_el.get_text(' ', strip=True) if en_el is not None else ''
-        ru = ru_el.get_text(' ', strip=True) if ru_el is not None else ''
-        return en, ru
+        return cls._flat_text(en_el), cls._flat_text(ru_el)
 
     @classmethod
     def authors_from_xml(cls, xml_text: str) -> Tuple[List[str], List[str]]:
@@ -181,7 +192,7 @@ class RCSIHandler(PublisherHandler):
                 return ''
             for title in el.find_all('title'):
                 title.decompose()
-            return re.sub(r'\s+', ' ', el.get_text(' ', strip=True)).strip()
+            return cls._flat_text(el)
 
         return text_of(meta.find('abstract')), text_of(meta.find('trans-abstract'))
 
