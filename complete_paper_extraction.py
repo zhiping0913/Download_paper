@@ -264,7 +264,15 @@ DP_SUPPLEMENTAL_MAX_BYTES = env_bytes('DP_SUPPLEMENTAL_MAX_BYTES',
 DP_FIGURE_TIMEOUT = _env_seconds('DP_FIGURE_TIMEOUT', 60)
 
 # Retry knobs — configurable via environment variables
-DP_MAX_RETRIES = int(_env_seconds('DP_MAX_RETRIES', 5))          # generic downloads
+def _env_attempts(name: str, default: int) -> int:
+    """How many attempts a download gets. ⚠️ The knobs are named *RETRIES*
+    but every loop reads them as the attempt count (``range(n)``), so a 0 used
+    to mean "never try at all". Clamped to 1: ``0`` and ``1`` both mean one
+    attempt, no retry -- what anyone setting 0 means."""
+    return max(1, int(_env_seconds(name, default, allow_zero=True)))
+
+
+DP_MAX_RETRIES = _env_attempts('DP_MAX_RETRIES', 5)              # generic downloads (attempts)
 # Flat pause between download attempts -- no growth, the same wait every time.
 #
 # 90 s because this is the ONLY pacing inside one paper (BATCH_SLEEP separates
@@ -281,11 +289,11 @@ DP_MAX_RETRIES = int(_env_seconds('DP_MAX_RETRIES', 5))          # generic downl
 # That sharp transition is what a penalty expiring looks like; probabilistic
 # sampling would not produce it. 90 s x 4 waits gives ~6 min of pure waiting,
 # i.e. margin over the observed window. n=2, so this is a calibrated guess.
-DP_RETRY_DELAY = _env_seconds('DP_RETRY_DELAY', 90)              # seconds between retries
+DP_RETRY_DELAY = _env_seconds('DP_RETRY_DELAY', 90, allow_zero=True)              # seconds between retries
 # Figures get their own, much smaller pause. They share retry_download but not
 # the problem: a figure that 404s is simply absent, and a paper has dozens of
 # them, so the PDF's anti-bot pacing would be paid over and over for nothing.
-DP_IMG_RETRY_DELAY = _env_seconds('DP_IMG_RETRY_DELAY', 10)      # seconds between figure retries
+DP_IMG_RETRY_DELAY = _env_seconds('DP_IMG_RETRY_DELAY', 10, allow_zero=True)      # seconds between figure retries
 
 # ❌ DP_STEALTH_JS 与整段 _stealth_js 已删除。实测（纯 CDP 读，不注入任何补丁）：
 # 我们自己启动的 Chrome 报 `navigator.webdriver === false`，boolean，实例上无
@@ -294,8 +302,8 @@ DP_IMG_RETRY_DELAY = _env_seconds('DP_IMG_RETRY_DELAY', 10)      # seconds betwe
 # 自己启动浏览器时加的；这里我们起 Chrome、Playwright 只 CDP 连上来。
 # 补丁把这个正常的 false 改成 undefined（真人不可能的取值）。详见
 # ensure_headed_context 里的注释。
-DP_IMG_MAX_RETRIES = int(_env_seconds('DP_IMG_MAX_RETRIES', 3))  # figure/image downloads
-DP_SUPP_MAX_RETRIES = int(_env_seconds('DP_SUPP_MAX_RETRIES', 5)) # supplemental downloads
+DP_IMG_MAX_RETRIES = _env_attempts('DP_IMG_MAX_RETRIES', 3)  # figure/image downloads
+DP_SUPP_MAX_RETRIES = _env_attempts('DP_SUPP_MAX_RETRIES', 5) # supplemental downloads
 
 
 

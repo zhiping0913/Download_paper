@@ -210,8 +210,8 @@ settle，整个批次就停在那里不动了（而不是报错重试）。这�
 **重试配置：**
 
 ```bash
-export DP_MAX_RETRIES=5
-export DP_RETRY_DELAY=90                      # PDF：每次重试前固定等这么久（不递增）
+export DP_MAX_RETRIES=5                       # 尝试次数（含第一次）；0 或 1 = 只试一次不重试
+export DP_RETRY_DELAY=90                      # PDF：每次重试前固定等这么久（不递增），0 = 不等
 export DP_IMG_RETRY_DELAY=10                  # 图片：单独一个小得多的间隔
 export DP_IMG_MAX_RETRIES=3
 export DP_SUPP_MAX_RETRIES=5

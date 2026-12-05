@@ -248,10 +248,10 @@ export DP_FIGURE_TIMEOUT=60              # 默认 60
 # 4. 重试
 # ---------------------------------------------------------------------------
 
-export DP_MAX_RETRIES=5                  # 通用下载（含 PDF）。默认 5
+export DP_MAX_RETRIES=5                  # 通用下载（含 PDF）的**尝试次数**。0 或 1 = 只试一次不重试。默认 5
 export DP_IMG_MAX_RETRIES=3              # 图片（含 key image）。高清、低清回退各这么多次。默认 3
 export DP_SUPP_MAX_RETRIES=5             # 补充材料。默认 5
-export DP_RETRY_DELAY=90                 # PDF / 补充材料：每次重试前固定等这么久（不递增）。默认 90
+export DP_RETRY_DELAY=90                 # PDF / 补充材料：每次重试前固定等这么久（不递增），0 = 不等。默认 90
 export DP_IMG_RETRY_DELAY=10             # 图片（含 key image）单独的间隔。默认 10
 
 # ---------------------------------------------------------------------------

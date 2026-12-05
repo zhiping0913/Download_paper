@@ -54,17 +54,22 @@ HEADERS = {
 #                            renderer itself is wedged, which is exactly when
 #                            no in-page timer can run
 
-def env_seconds(name: str, default: float) -> float:
+def env_seconds(name: str, default: float, allow_zero: bool = False) -> float:
     """Read a positive float number of seconds from environment.
 
     Returns ``default`` if the var is unset, empty, or unparseable.
+
+    ⚠️ ``<= 0`` also falls back to *default* -- right for timeouts (a 0 s
+    timeout is never what anyone means), wrong for pauses and retry counts,
+    where 0 is a real answer. Those pass ``allow_zero=True``: before that,
+    ``DP_RETRY_DELAY=0`` / ``DP_MAX_RETRIES=0`` were silently read as 90 / 5.
     """
     raw = os.environ.get(name, '').strip()
     if not raw:
         return float(default)
     try:
         val = float(raw)
-        if val <= 0:
+        if val < 0 or (val == 0 and not allow_zero):
             return float(default)
         return val
     except ValueError:
