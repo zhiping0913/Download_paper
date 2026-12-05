@@ -65,6 +65,7 @@ export CHROME_PROFILE_ROOT=/tmp/dp_profiles_ab12cd     # 抓取 profile 的根�
 export CHROME_PROFILE_SOURCE_DIR=/root/.config/google-chrome   # 播种来源（可选）
 export FRESH_PROFILE=0                                 # 1 = 不播种，用空 profile
 export DP_SEED_DROP_BOT_COOKIES=1                      # 播种时剔除反爬 cookie（0 = 整份照抄）
+export DP_ALLOW_HTTP_INTERSTITIAL=0                   # 默认关掉 Chrome 的 HTTPS-First（"This site doesn't support a secure connection" 提示页）；1 = 保留 Chrome 默认
 ```
 
 ### 程序怎么用你的 Chrome profile

@@ -583,7 +583,8 @@ async def init_extract_all_page(handler, page=None, doi: str = None, handler_nam
         # has no ~/.cache/ms-playwright, and this call then fails with
         # "Executable doesn't exist at …/chrome-headless-shell" -- which
         # reads as a publisher failure and is not one.
-        _launch_kwargs = {'headless': True}
+        from chrome_session import chrome_common_args
+        _launch_kwargs = {'headless': True, 'args': chrome_common_args()}
         if CHROME_PATH:
             _launch_kwargs['executable_path'] = CHROME_PATH
         managed_browser = await managed_playwright.chromium.launch(**_launch_kwargs)

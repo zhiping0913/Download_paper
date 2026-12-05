@@ -217,6 +217,24 @@ UChicago、前缀没变，落地在 `journals.uchicago.edu/doi/10.1093/…`，�
 - 📌 **卡住时产出不受影响**：捕获照常落盘，Fallback 之后照常提取；普通 profile 跑
   同一篇是预载一次通过、md 600 行、10 图
 
+## 「This site doesn't support a secure connection」：启动时关掉 HTTPS-First
+
+用户报告 `10.1093/mnras/sts161` 等 OUP 文章下载失败，Chrome 里显示的是这张整页提示，而且**时有时无**，
+不止 OUP 一家。这是 Chrome 的 HTTPS-First / HTTPS-Upgrades：重定向链里只要有一跳是 `http://`，Chrome 就先改成
+`https://`，升级失败就停在这张要人点「继续」的提示页上。之所以时有时无，是因为它的几个变体
+（"typically secure user"、"engaged site"）会**按浏览历史自己开启**，而播种的 Preferences 也可能带着用户自己的
+「始终使用安全连接」。
+
+- 📌 `chrome_session.chrome_common_args()` 给**每一个**抓取用的 Chrome 加 `--disable-features=HttpsUpgrades,HttpsFirstModeV2,…`
+  （列表见 `_HTTPS_FIRST_FEATURES`；版本里没有的名字 Chrome 会忽略）。三条启动路径共用这一份：CDP 起的 Chrome（`chrome_argv`）、
+  Playwright 起的无头 context（主流程两处），以及 `wildcard.init_extract_all_page` 的兜底浏览器
+- 📌 `write_chrome_preferences` 另把 `https_only_mode_enabled` / `https_only_mode_auto_enabled` /
+  `https_first_balanced_mode_enabled` 设为 False，管的是设置那一侧（flag 管的是 feature 那一侧）
+- ⚠️ 提示页在页面脚本看来是**空的**（title 和 body 都是空串），日志里就是 `body=0`，看着像页面没加载或被拦了
+- ✅ 实测（Chrome 158，`http://http.badssl.com/`）：打开「始终使用安全连接」时 `document.title`、`innerText` 都为空；
+  改后正常显示页面。回归 `10.1093/mnras/sts161`：无头直连，md 610 行，PDF 正常
+- `DP_ALLOW_HTTP_INTERSTITIAL=1` 恢复 Chrome 的默认行为。⚠️ **证书错误不在此列**：那是另一张提示页，本仓没有忽略它
+
 ## `ALL_PROXY=socks://…`（桌面终端导出的代理写法）
 
 ❌ 用户报告 Crossref 失败：`Unable to determine SOCKS version from socks://127.0.0.1:11081/`。GNOME 桌面终端

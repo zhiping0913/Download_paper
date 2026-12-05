@@ -272,6 +272,13 @@ def write_chrome_preferences(user_data_dir, profile_name: str = '',
     download['prompt_for_download'] = False
     download['directory_upgrade'] = True
     prefs.setdefault('browser', {})['check_default_browser'] = False
+    # The seeded Preferences may carry the user's "Always use secure
+    # connections" choice; the flag in chrome_common_args covers the feature
+    # side, these cover the setting side. See _HTTPS_FIRST_FEATURES.
+    if _https_first_disabled():
+        prefs['https_only_mode_enabled'] = False
+        prefs['https_only_mode_auto_enabled'] = False
+        prefs['https_first_balanced_mode_enabled'] = False
     # Keep the window alive when the last tab closes, so the session survives
     # a tab teardown mid-batch.
     prefs.setdefault('profile', {})['exit_type'] = 'Normal'
@@ -317,6 +324,44 @@ def chrome_password_store_args() -> list:
     return ['--password-store=gnome-libsecret']
 
 
+# Chrome's HTTPS-First family. Since HTTPS-Upgrades became the default Chrome
+# rewrites every http:// hop to https:// and, when the upgrade fails, shows the
+# full-page "This site doesn't support a secure connection" interstitial
+# instead of the page. The "typically secure user" / "engaged site" variants
+# switch themselves on from browsing history, which is why the screen appears
+# on some runs and not others, and for any publisher whose redirect chain has
+# one plain-http hop (OUP's academic.oup.com links did). The interstitial needs
+# a human click, so for a scraper it is a silent dead end. Unknown names in
+# --disable-features are ignored, so listing variants that a given Chrome
+# version lacks is harmless. DP_ALLOW_HTTP_INTERSTITIAL=1 keeps Chrome's default.
+_HTTPS_FIRST_FEATURES = (
+    'HttpsUpgrades',
+    'HttpsFirstModeV2',
+    'HttpsFirstBalancedMode',
+    'HttpsFirstBalancedModeAutoEnable',
+    'HttpsFirstModeV2ForTypicallySecureUsers',
+    'HttpsFirstModeV2ForEngagedSites',
+    'HttpsFirstModeIncognito',
+    'HttpsFirstModeIncognitoNewSettings',
+    'HttpsFirstDialogUi',
+)
+
+
+def _https_first_disabled() -> bool:
+    return os.environ.get('DP_ALLOW_HTTP_INTERSTITIAL', '').strip() not in ('1', 'true', 'yes')
+
+
+def chrome_common_args() -> list:
+    """Flags every scraping Chrome gets, CDP-spawned or Playwright-launched.
+
+    One list so the two launch paths cannot drift (headed/headless symmetry).
+    """
+    args = list(chrome_password_store_args())
+    if _https_first_disabled():
+        args.append('--disable-features=' + ','.join(_HTTPS_FIRST_FEATURES))
+    return args
+
+
 def chrome_argv(user_data_dir, port: int, headless: bool = False,
                 start_url: str = 'about:blank') -> list:
     """Chrome's command line for a scraping instance.
@@ -335,7 +380,7 @@ def chrome_argv(user_data_dir, port: int, headless: bool = False,
         '--no-sandbox',
         '--disable-dev-shm-usage',
     ]
-    args.extend(chrome_password_store_args())
+    args.extend(chrome_common_args())
     if headless:
         args.append('--headless=new')
     # The starting URL goes on the command line. For the throwaway browser

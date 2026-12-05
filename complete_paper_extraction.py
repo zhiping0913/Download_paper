@@ -39,7 +39,7 @@ except ImportError as e:
     raise ImportError("缺少 yt-dlp（下载嵌入播放器的补充视频要用）：pip install yt-dlp "
                       "或 pip install -r requirements.txt") from e
 from chrome_session import (
-    chrome_password_store_args,
+    chrome_common_args,
     HEADLESS_PROFILE_NAME,
     prepare_profile_dir,
     scraping_profile_dir,
@@ -1476,7 +1476,7 @@ class SharedBrowserSession:
         prepare_profile_dir(user_data_dir, quiet=True)
 
         launch_kwargs = {"headless": True, "accept_downloads": True,
-                         "args": chrome_password_store_args()}
+                         "args": chrome_common_args()}
         # ⚠️ config.CHROME_PATH, not just the environment variable. config
         # detects the real Chrome and the whole program runs on it (the
         # startup banner prints it); reading only os.environ meant that
@@ -4590,7 +4590,7 @@ async def complete_extraction_workflow(
                     _hl_dir = scraping_profile_dir(HEADLESS_PROFILE_NAME)
                     prepare_profile_dir(_hl_dir, quiet=True)
                     _hl_kwargs = {'headless': True, 'accept_downloads': True,
-                                  'args': chrome_password_store_args()}
+                                  'args': chrome_common_args()}
                     # Same fallback as ensure_headless_context: the detected
                     # Chrome, not Playwright's bundled Chromium.
                     _chrome_path = (os.environ.get('CHROME_PATH', '').strip()
