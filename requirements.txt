@@ -6,6 +6,8 @@
 playwright>=1.40.0
 websockets>=15.0,<16
 beautifulsoup4>=4.12.0
+# bs4 的 'lxml' / 'xml' 解析器都来自它；RCSI 解析 JATS XML、T&F 表格没有它就直接报 FeatureNotFound
+lxml>=5.0
 requests[socks]>=2.31.0
 # Apple's system Python 3.9 is linked to LibreSSL; urllib3 2.x intentionally
 # rejects that TLS stack. This marker does not constrain Linux or Windows.
