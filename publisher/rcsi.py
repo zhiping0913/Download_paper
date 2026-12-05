@@ -59,8 +59,8 @@ class RCSIHandler(PublisherHandler):
                                                      '/article/xml/')
 
     @classmethod
-    def pdf_url_from_landing(cls, landing_html: str, url: str) -> str:
-        """The PDF link, preferring what the page itself declares.
+    def pdf_urls_from_landing(cls, landing_html: str, url: str) -> List[str]:
+        """Every PDF the page declares, Russian first.
 
         ⚠️ ``citation_pdf_url`` is the only complete source. The download path
         carries a **second** id -- the file's, not the article's
@@ -68,19 +68,43 @@ class RCSIHandler(PublisherHandler):
         or the XML says what it is. Replacing ``view`` with ``download`` gets
         the article-level path only, which is why that is the fallback and not
         the rule.
+
+        📌 An article can have one PDF per language (``10.31857/S0044451024010036``
+        declares two ``citation_pdf_url``). The meta tags do not say which is
+        which; the new design's sidebar does -- ``div.article-sidebar__file-grid``
+        holds one ``<a href=".../article/view/<article>/<file>">RUS</a>`` per
+        galley -- so the file ids are ordered by that label. Without the
+        sidebar (old design) the meta order is kept.
         """
+        declared: List[str] = []
+        lang_of: dict = {}
         if landing_html:
             soup = BeautifulSoup(landing_html, 'html.parser')
-            tag = soup.find('meta', attrs={'name': 'citation_pdf_url'})
-            declared = (tag.get('content') or '').strip() if tag else ''
-            if declared:
-                return declared
+            for tag in soup.find_all('meta', attrs={'name': 'citation_pdf_url'}):
+                href = (tag.get('content') or '').strip()
+                if href and href not in declared:
+                    declared.append(href)
+            for a in soup.select('div.article-sidebar__file-grid a[href]'):
+                m = re.search(r'/article/view/\d+/(\d+)', a['href'])
+                if m:
+                    lang_of[m.group(1)] = a.get_text(strip=True).upper()
+        if declared:
+            def rank(href: str) -> int:
+                m = re.search(r'/article/download/\d+/(\d+)', href)
+                lang = lang_of.get(m.group(1), '') if m else ''
+                return 0 if lang.startswith('RU') else (2 if lang else 1)
+            return sorted(declared, key=rank)
         if url and '/article/view/' in url:
             print("  ⚠️  页面没有 citation_pdf_url，按 view→download 构造"
                   "（缺文件 id，可能需要平台自行跳转）")
-            return url.split('?')[0].rstrip('/').replace('/article/view/',
-                                                         '/article/download/')
-        return ''
+            return [url.split('?')[0].rstrip('/').replace('/article/view/',
+                                                          '/article/download/')]
+        return []
+
+    @classmethod
+    def pdf_url_from_landing(cls, landing_html: str, url: str) -> str:
+        urls = cls.pdf_urls_from_landing(landing_html, url)
+        return urls[0] if urls else ''
 
     async def get_pdf_url(self, doi: str) -> str:
         return self.pdf_url_from_landing(
@@ -346,13 +370,20 @@ class RCSIHandler(PublisherHandler):
         print(f"  ✓ 摘要: ru {len(ru_abstract)} / en {len(en_abstract)} 字符")
         print(f"  ✓ 参考文献: {len(metadata['references'])} 条")
 
-        pdf_url = self.pdf_url_from_landing(landing_html, landed)
+        pdf_urls = self.pdf_urls_from_landing(landing_html, landed)
+        pdf_url = pdf_urls[0] if pdf_urls else ''
+        # The other-language PDF(s): the main flow tries them only after the
+        # primary has exhausted its retries (links contract, same as UFN).
+        pdf_fallbacks = pdf_urls[1:]
         print(f"  ✓ PDF: {pdf_url or '(未取到)'}")
+        for extra in pdf_fallbacks:
+            print(f"  ↪ PDF 备选（另一语种）: {extra}")
 
         return {
             'metadata': metadata,
             'links': {
                 'pdf_url': pdf_url,
+                'pdf_fallback_urls': pdf_fallbacks,
                 'figure_urls': {},
                 'supplemental_urls': [],
                 'supplemental_descriptions': {},

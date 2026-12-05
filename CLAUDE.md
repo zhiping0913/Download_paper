@@ -3662,6 +3662,14 @@ Chinese Academy of Sciences"，任何 token 都匹配不上，结果一篇本可
   **都没有**它。`view`→`download` 只能拼出文章级路径，所以那是兜底不是正道
 - md 与 metadata 双语并存（同 J-STAGE）：`title` 写「俄文 英文」、`authors` 两套拼接，
   两种文字搜索都能命中；目录名优先用俄文标题（用户要求），没有才用英文
+- 📌 **新版页面（2026-12，顶部有 "Return to the old design"）只是换了前端皮肤**：URL 还是 `/article/view/<id>`，
+  generator 仍是 `Scientific Journals Platform 2.4.9.7`，`citation_*` 和 `/article/xml/` 都在 —— handler 不读页面 DOM，
+  所以元数据这条路不用改。用户说的"新版"在本机抓到的原始响应里就是它（`page_raw.html` 里有 "Return to the old" 字样）
+- 📌 新版带来的一个新信息：**一篇可以有俄、英两个 PDF**（`10.31857/S0044451024010036` 声明了两个 `citation_pdf_url`）。
+  meta 不说哪个是哪个，侧栏 `div.article-sidebar__file-grid` 里每个 galley 是 `<a href=".../view/<文章>/<文件>">RUS|ENG</a>`，
+  按它把俄文排第一，其余放进 `links['pdf_fallback_urls']`（同 UFN：俄文整轮重试失败才用英文）。没有侧栏（老版）时保持 meta 顺序。
+  ✅ 英文那份实测是真 PDF（7 页、1.75 MB，英文版 JETP）
+- ❌ 标题/摘要里的上下标曾被拆开：`get_text(' ')` 在标签边界插空格，`C<sub>180</sub>` 成了 "C 180"（目录名也是）。改用 `_flat_text()`
 - ✅ 实测 `10.31857/S0044451023120210` **无头**通过：XML 14,143 字符、4 位作者×2 语、
   摘要 ru 1609 / en 1815、参考文献 44 条、`paper.pdf` 1.16 MB、md 126 行
 
