@@ -366,7 +366,7 @@ class EDPHandler(PublisherHandler):
         soup = parse_article_html(html or '')
         head = soup.find(id='head')
         if head is None:
-            return ''
+            return cls._legacy_abstracts(soup)
         marker = head.find(id='abs')
         start = marker.find_parent('p') if marker else None
         if start is None:
@@ -382,6 +382,44 @@ class EDPHandler(PublisherHandler):
             if md:
                 parts.append(md)
         return '\n\n'.join(parts).strip()
+
+    # Labels the legacy archive pages print in front of each abstract.
+    _ABSTRACT_LABELS = ('abstract', 'résumé', 'resume', 'summary',
+                        'zusammenfassung', 'riassunto', 'resumen')
+
+    @classmethod
+    def _legacy_abstracts(cls, soup) -> str:
+        """Abstracts on the old archive pages (Journal de Physique & co.).
+
+        Those pages have no ``div#head``: the record is hand-written HTML in
+        ``div#article``, one ``<P><STRONG> Abstract </STRONG><BR>…</P>`` per
+        language -- 10.1051/jphys:0198100420120161100 has an English
+        "Abstract" and a French "Résumé". Both are the abstract, so both are
+        kept, each under its own label.
+        """
+        root = soup.find(id='article') or soup
+        found = []
+        for p in root.find_all('p'):
+            strong = p.find('strong')
+            if strong is None:
+                continue
+            label = strong.get_text(' ', strip=True)
+            if label.lower().rstrip(' .:') not in cls._ABSTRACT_LABELS:
+                continue
+            strong.decompose()
+            # The label is followed by a <BR>; pandoc would print it as a
+            # hard line break ("\\") at the start of the abstract.
+            for child in list(p.contents):
+                if getattr(child, 'name', None) == 'br':
+                    child.decompose()
+                elif str(child).strip():
+                    break
+            md = cls._inline_md(p)
+            if md:
+                found.append((label.rstrip(' .:'), md))
+        if len(found) == 1:
+            return found[0][1]
+        return '\n\n'.join(f"**{label}.** {md}" for label, md in found)
 
     async def extract_metadata(self, page=None) -> dict:
         return self.extract_metadata_from_html(await self.get_page_html(page))

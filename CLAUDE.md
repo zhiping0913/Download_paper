@@ -3155,6 +3155,21 @@ Atypon 旧皮肤）。**层级只能取自标签名**：A&A 的附录是 `h2.sec
   没人读。现在页面那份为空时回落到 Crossref 那份（`unstructured` 优先，
   否则 `generate_reference_text_from_crossref`，同 OUP）
 
+#### ❌ 老存档站（Journal de Physique，`jphys.journaldephysique.org`）：路由与摘要都不认
+
+用户报告 `10.1051/jphys:0198100420120161100`（1981）没有摘要。两层：
+
+- ❌ **路由落到兜底 handler**：落地 URL 不含 DOI，页面的 `citation_publisher` 写的是
+  "Société Française de Physique" 而不是 EDP，于是 URL 与页面两道判据都答不出 → UNKNOWNHandler。
+  现在第三道回落读 **Crossref 的 `publisher`**（"EDP Sciences"），用的是同一张 `PUBLISHER_NAME_TOKENS`
+  （`orchestrator.detect_publisher_from_name()`），有头/无头两条分支都加了，只在前两道都答不出时才问
+- ❌ **摘要是手写 HTML**：没有 `div#head`，只有 `div#article` 里每种语言一段
+  `<P><STRONG> Abstract </STRONG><BR>…</P>`（这篇是英文 Abstract + 法文 Résumé）。
+  `_legacy_abstracts()` 按标签名（abstract/résumé/summary/zusammenfassung…）取，**两段都算摘要**，
+  多于一段时各带 `**Abstract.**` / `**Résumé.**` 前导
+- 📌 这篇的 References 页（`/ref/…`）对浏览器回 **403**，参考文献回落 Crossref（11 条，其中 3 条 Crossref 只有年份，印出来是空的）
+- ✅ 实测（`--pdf=False`）：`↪ URL 和页面都认不出出版商，按 Crossref 的 publisher 判为 EDP`，md 里两段摘要齐全
+
 #### olm 那一页有两种内容，只能看标记区分
 
 | 样本 | 形状 |

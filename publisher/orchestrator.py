@@ -355,11 +355,21 @@ def detect_publisher_from_html(html: str) -> str:
         match = _META_CONTENT_RE.search(tag)
         if not match:
             continue
-        value = (match.group(1) or match.group(2) or '').strip().lower()
-        token = PUBLISHER_NAME_TOKENS.get(value)
+        token = detect_publisher_from_name(match.group(1) or match.group(2) or '')
         if token:
             return token
     return ''
+
+
+def detect_publisher_from_name(name: str) -> str:
+    """Handler token for a publisher *name* (same table as the page meta).
+
+    Also used with Crossref's ``publisher`` field, the last resort when neither
+    the landed URL nor the page names a known publisher: the Journal de
+    Physique archive (``jphys.journaldephysique.org``, prefix 10.1051) is EDP's
+    platform, but its pages declare "Société Française de Physique".
+    """
+    return PUBLISHER_NAME_TOKENS.get((name or '').strip().lower(), '')
 
 
 def get_publisher_handler(publisher: str, **kwargs) -> PublisherHandler:

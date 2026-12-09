@@ -106,6 +106,7 @@ _fresh_chrome_enabled = fresh_chrome_enabled
 _http_asset_headers = http_asset_headers
 from publisher.orchestrator import (
     detect_publisher_from_html,
+    detect_publisher_from_name,
     detect_publisher_from_url,
     get_publisher_handler,
     extract_metadata_multi_publisher
@@ -4663,6 +4664,13 @@ async def complete_extraction_workflow(
                             print(f"  ↪ URL 认不出出版商，按页面声明判为 "
                                   f"{_from_html.upper()}")
                             headless_publisher = _from_html
+                    if headless_publisher in ('', 'unknown'):
+                        _from_cr = detect_publisher_from_name(
+                            (crossref_data or {}).get('publisher', ''))
+                        if _from_cr:
+                            print(f"  ↪ URL 和页面都认不出出版商，按 Crossref 的 "
+                                  f"publisher 判为 {_from_cr.upper()}")
+                            headless_publisher = _from_cr
                     # Promote OUP → OUP_BOOK when Crossref says this DOI is a
                     # book or book-chapter (then OupBookHandler walks the TOC).
                     headless_publisher = _resolve_publisher(headless_publisher)
@@ -5216,6 +5224,13 @@ async def complete_extraction_workflow(
                     print(f"  ↪ URL 认不出出版商，按页面自己声明的 "
                           f"citation_publisher 判为 {from_html.upper()}")
                     final_publisher = from_html
+            if final_publisher in ('', 'unknown'):
+                from_cr = detect_publisher_from_name(
+                    (crossref_data or {}).get('publisher', ''))
+                if from_cr:
+                    print(f"  ↪ URL 和页面都认不出出版商，按 Crossref 的 "
+                          f"publisher 判为 {from_cr.upper()}")
+                    final_publisher = from_cr
             final_publisher = _resolve_publisher(final_publisher)
             if final_publisher != publisher:
                 publisher = final_publisher
