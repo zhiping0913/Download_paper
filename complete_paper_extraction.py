@@ -440,6 +440,10 @@ class PageCapture:
         # before the article.
         self.documents_meta: list = []
         self.api: dict = {}
+        # Set when the navigation itself answered with a PDF: the DOI resolves
+        # straight to a file and there is no article page. See
+        # direct_pdf_from_navigation.
+        self.direct_pdf_url: str = ''
         self._page = None
         self._listener = None
 
@@ -448,6 +452,12 @@ class PageCapture:
         """Start recording *page*'s responses. Registers before any goto()."""
         async def _on_response(response):
             try:
+                if (response.request.resource_type == 'document'
+                        and response.ok
+                        and response.request.frame == response.frame.page.main_frame
+                        and 'application/pdf' in response.headers.get('content-type', '')):
+                    self.direct_pdf_url = self.direct_pdf_url or response.url
+                    return
                 if (response.request.resource_type == 'document'
                         and response.ok
                         and 'text/html' in response.headers.get('content-type', '')):
@@ -601,6 +611,32 @@ class PageCapture:
         return raw
 
 
+class _DirectPdf(Exception):
+    """Raised inside the precheck when the DOI turned out to be a file."""
+    def __init__(self, url: str):
+        super().__init__(url)
+        self.url = url
+
+
+def is_download_start_error(exc) -> bool:
+    """Playwright's way of saying a goto() turned into a download."""
+    return exc is not None and 'Download is starting' in str(exc)
+
+
+def crossref_direct_pdf_url(crossref_data: dict) -> str:
+    """Crossref's landing URL when it is itself a PDF, else ''.
+
+    ``resource.primary.URL`` is where doi.org redirects, so a path ending in
+    ``.pdf`` means the DOI resolves straight to the file -- no article page to
+    visit (10.3367/ufnr.2024.06.t139 → ufn.ru/tribune/trib139.pdf).
+    """
+    u = ((crossref_data or {}).get('resource_url') or '').strip()
+    try:
+        return u if urlparse(u).path.lower().endswith('.pdf') else ''
+    except Exception:
+        return ''
+
+
 async def navigate_with_capture(page, urls, *, capture: PageCapture,
                                 extra_headers: dict = None,
                                 timeout_s: float = None,
@@ -650,6 +686,11 @@ async def navigate_with_capture(page, urls, *, capture: PageCapture,
         except Exception as e:
             last_error = e
             print(f"  ⚠️  访问失败: {type(e).__name__}: {str(e)[:100]}")
+            if is_download_start_error(e):
+                # The URL *is* a file. The next candidate (doi.org) leads to
+                # the same file, so trying it only downloads it again.
+                capture.direct_pdf_url = capture.direct_pdf_url or candidate
+                break
 
     # ⚠️ The captured response, not page.content(). This used to read the
     # rendered DOM on every navigation -- to detect a challenge, and then to
@@ -4543,6 +4584,32 @@ async def complete_extraction_workflow(
             referer=referer or '',
         )
 
+    # ========== DOI 直接解析到 PDF：没有文章页，按 pdf-only 处理 ==========
+    # doi.org 跳到一个文件时，访问"文章页"只会触发一次下载（有头时还落进用户
+    # 自己的下载目录），handler 面对的是空页面。元数据本来就只能来自 Crossref，
+    # 与 --json 给 pdf_link 是同一种情形，所以走同一条路。
+    # 三处会发现它：① 导航前，Crossref 的 resource URL 就是 .pdf；② 无头预检的
+    # goto 变成下载；③ 有头预载 / Playwright 导航收到主框架的 PDF 响应。
+    async def _go_direct_pdf(pdf_url: str, why: str):
+        print(f"\n📄 这个 DOI 直接解析到 PDF（{why}），没有文章页")
+        print("  → 按 pdf-only 处理：只下 PDF，元数据取自 Crossref")
+        return await _pdf_link_direct_download(
+            doi=doi,
+            pdf_link=pdf_url,
+            crossref_data=crossref_data,
+            output_path=output_path,
+            captured_data_dir=captured_data_dir,
+            force_headed=force_headed,
+            referer=referer or '',
+        )
+
+    # 只在没有显式 link 时信 Crossref 的落地 URL（显式 link 说明调用方要访问别处）；
+    # 分章节 / 指定 handler 的运行有自己的流程，不改道。
+    if not link and not by_chapter and not force_publisher:
+        _cr_pdf = crossref_direct_pdf_url(crossref_data)
+        if _cr_pdf:
+            return await _go_direct_pdf(_cr_pdf, f"Crossref 落地 URL {_cr_pdf[:80]}")
+
     # ========== 第1步判断：Crossref 的 link 域名（其次 publisher）决定是否 Phase 0 ==========
     should_use_headless_phase0 = False
     if not force_headed:
@@ -4574,6 +4641,7 @@ async def complete_extraction_workflow(
     headless_blocked = False
     headless_publisher = None
     headless_html = None
+    phase0_direct_pdf = ''
 
     if force_headed:
         print("\n🔧 强制有头模式 - 跳过无头浏览器预检")
@@ -4625,6 +4693,8 @@ async def complete_extraction_workflow(
                     )
 
                 try:
+                    if _capture.direct_pdf_url:
+                        raise _DirectPdf(_capture.direct_pdf_url)
                     if last_precheck_error is not None:
                         raise last_precheck_error
 
@@ -4727,6 +4797,8 @@ async def complete_extraction_workflow(
                             await headless_owned_context.close()
                         return result
 
+                except _DirectPdf as d:
+                    phase0_direct_pdf = d.url
                 except Exception as e:
                     print(f"  ⚠️  无头浏览器访问失败: {type(e).__name__}: {str(e)[:100]}")
                     print(f"  → 这对某些需要认证或完整JavaScript渲染的出版商是正常的")
@@ -4751,6 +4823,9 @@ async def complete_extraction_workflow(
             print(f"  ⚠️  无头浏览器启动失败: {e}")
 
         print()
+
+        if phase0_direct_pdf:
+            return await _go_direct_pdf(phase0_direct_pdf, "无头预检的导航直接变成了下载")
 
         # ========== Phase 0分析：判断是否需要有头浏览器 ==========
 
@@ -4829,6 +4904,7 @@ async def complete_extraction_workflow(
 
     # ── 预加载：先用纯 CDP 过 Cloudflare + 加载页面（Playwright 还没连，无指纹） ──
     _cf_preloaded = False
+    _cf_pre_result = None
     _cf_pre_url = url
     if _CF_BYPASS_AVAILABLE:
         print("🛡️  预载：纯CDP过 Cloudflare 并加载页面（Playwright未连接，无自动化指纹）...")
@@ -4836,25 +4912,35 @@ async def complete_extraction_workflow(
             # Same "open + clear Cloudflare over raw CDP" helper the PDF
             # download uses, just pointed at the batch's shared browser
             # instead of a throwaway one.
-            from chrome_session import open_url_via_cdp
-            _cf_pre_result = await open_url_via_cdp(
-                url,
-                CHROME_DEBUG_PORT,
-                expected_doi=doi,
-                # A cold tab aimed straight at the article arrives with no
-                # Referer and Sec-Fetch-Site: none. When --json supplies a
-                # referring page, the preload opens that first and clicks
-                # through instead. See bypass_cloudflare_cdp.
-                referer=referer or '',
-                timeout_s=int(DP_CLOUDFLARE_TIMEOUT),
-            )
-            if _cf_pre_result["success"]:
+            from chrome_session import open_url_via_cdp, downloads_denied
+            # Downloads off while the preload runs: a DOI that resolves to a
+            # PDF must not be saved into the user's own ~/Downloads (measured:
+            # it finished before the cancel could reach it). See
+            # downloads_denied for why the session has to stay open.
+            async with downloads_denied(CHROME_DEBUG_PORT):
+                _cf_pre_result = await open_url_via_cdp(
+                    url,
+                    CHROME_DEBUG_PORT,
+                    expected_doi=doi,
+                    # A cold tab aimed straight at the article arrives with no
+                    # Referer and Sec-Fetch-Site: none. When --json supplies a
+                    # referring page, the preload opens that first and clicks
+                    # through instead. See bypass_cloudflare_cdp.
+                    referer=referer or '',
+                    timeout_s=int(DP_CLOUDFLARE_TIMEOUT),
+                )
+            if _cf_pre_result.get("direct_pdf_url"):
+                pass   # handled right after this try, outside it
+            elif _cf_pre_result["success"]:
                 print(f"  ✅ 预载成功：挑战通过，页面已加载")
                 _cf_preloaded = True
             else:
                 print(f"  ⚠️  预载失败（挑战未通过），将走 Playwright 路径重试")
         except Exception as _e:
             print(f"  ⚠️  预载异常: {_e}")
+        if (_cf_pre_result or {}).get("direct_pdf_url"):
+            return await _go_direct_pdf(_cf_pre_result["direct_pdf_url"],
+                                        "有头预载落在一个 PDF 上")
 
     # 现在才让 Playwright 连接（如果挑战已通过，即使有指纹也不影响了）
     if browser_session is not None:
@@ -5097,6 +5183,8 @@ async def complete_extraction_workflow(
                     # carries everything the page requested.
                     absorb_preload_capture(_capture, _cf_result,
                                            'Fallback 预载', captured_data_dir)
+                    if _cf_result.get("direct_pdf_url"):
+                        _capture.direct_pdf_url = _cf_result["direct_pdf_url"]
                     if _cf_result["success"]:
                         print(f"  ✅ 纯CDP挑战通过")
                         # 在 Playwright 中按 URL 找到这个 page 并复用。
@@ -5182,12 +5270,16 @@ async def complete_extraction_workflow(
             # whatever is on screen.
             if _cf_loaded:
                 print("  ✓ 页面已由纯CDP预加载，跳过 goto")
-            await navigate_with_capture(
-                page,
-                None if _cf_loaded else url,
-                capture=_capture,
-                extra_headers=extra_headers,
-            )
+            if not _capture.direct_pdf_url:
+                await navigate_with_capture(
+                    page,
+                    None if _cf_loaded else url,
+                    capture=_capture,
+                    extra_headers=extra_headers,
+                )
+            if _capture.direct_pdf_url:
+                return await _go_direct_pdf(_capture.direct_pdf_url,
+                                            "有头导航落在一个 PDF 上")
 
             # Store the raw server HTML on the handler so it can use it instead
             # of page.content() (which returns the post-JS-rendered DOM).

@@ -1300,8 +1300,15 @@ def fetch_crossref(doi: str) -> dict:
             # Extract authors
             if work.get('author'):
                 for author in work['author']:
+                    _g = (author.get('given') or '').strip()
+                    _f = (author.get('family') or '').strip()
+                    # Some depositors put the whole name in both fields
+                    # (10.3788/col201210.121101: given = family = "Huiqiang
+                    # Liu"); joining them would print it twice.
+                    if _g and _g == _f:
+                        _f = ''
                     result['authors'].append({
-                        'name': f"{author.get('given', '')} {author.get('family', '')}".strip(),
+                        'name': f"{_g} {_f}".strip() or (author.get('name') or ''),
                         'given': author.get('given', ''),
                         'family': author.get('family', ''),
                     })

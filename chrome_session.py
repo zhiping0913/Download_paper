@@ -63,6 +63,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import contextlib
 import contextvars
 import glob
 import itertools
@@ -1027,6 +1028,42 @@ _CAPTURE_BODY_MAX_BYTES = int(env_seconds('DP_CAPTURE_BODY_MAX_BYTES',
 _CDP_EVENT_SINK: contextvars.ContextVar = contextvars.ContextVar(
     '_cdp_event_sink', default=None)
 
+#: ``Page.downloadWillBegin`` params seen while the sink is active. Kept
+#: apart from the response sink because that dict is keyed by requestId and
+#: every reader expects response entries in it.
+_CDP_DOWNLOAD_SINK: contextvars.ContextVar = contextvars.ContextVar(
+    '_cdp_download_sink', default=None)
+
+
+def _is_pdf_document(entry: dict) -> bool:
+    """True for a top-level navigation that answered with a PDF.
+
+    That is the shape of a DOI that resolves straight to a file: Chrome
+    typed it ``Document`` (it was a navigation) and the server sent
+    ``application/pdf``. Some servers send ``octet-stream`` for the same
+    thing, so a ``.pdf`` path counts too.
+    """
+    if (entry.get("type") or "") != "Document" or entry.get("status") != 200:
+        return False
+    mime = (entry.get("mimeType") or "").lower()
+    if mime == "application/pdf":
+        return True
+    path = urllib.parse.urlparse(entry.get("url") or "").path.lower()
+    return mime in ("application/octet-stream", "binary/octet-stream",
+                    "application/x-download", "application/force-download") \
+        and path.endswith(".pdf")
+
+
+def direct_pdf_url_in(responses: dict) -> str:
+    """URL of the main document if it was a PDF, else ''."""
+    # Main frame only: Chrome reuses the navigation's requestId as its
+    # loaderId, so an iframe that happens to embed a PDF does not count.
+    for rid, e in list((responses or {}).items()):
+        if isinstance(e, dict) and _is_pdf_document(e) \
+                and (not e.get("loaderId") or rid == e.get("loaderId")):
+            return e.get("url") or ""
+    return ""
+
 
 def _is_partial(resp: dict) -> bool:
     """True when this response carries only part of the resource.
@@ -1338,6 +1375,10 @@ async def _send(ws, method: str, params: dict = None,
                     _record_cdp_event(_sink, resp)
                 except Exception:
                     pass
+            if resp.get("method") == "Page.downloadWillBegin":
+                _dls = _CDP_DOWNLOAD_SINK.get()
+                if _dls is not None:
+                    _dls.append(resp.get("params") or {})
             continue
         if resp["id"] == msg_id:
             if "error" in resp:
@@ -1814,7 +1855,7 @@ async def bypass_cloudflare_cdp(
     # doing .get("responses") silently empty on the others, which is the
     # failure shape this repo keeps getting caught by.
     result = {"success": False, "target_id": None, "ws_url": None,
-              "responses": {}}
+              "responses": {}, "direct_pdf_url": ""}
 
     print(f"\n  🛡️  [纯CDP模式] 打开 {url[:80]}...")
 
@@ -1974,6 +2015,8 @@ async def bypass_cloudflare_cdp(
             # The sink IS result["responses"], so the events recorded here and
             # the bodies filled in later land in one dict with no syncing step.
             _CDP_EVENT_SINK.set(result["responses"])
+            _downloads_seen: list = []
+            _CDP_DOWNLOAD_SINK.set(_downloads_seen)
 
             if created_at_target:
                 # The tab is already on (or loading) the target URL: either
@@ -2201,6 +2244,41 @@ async def bypass_cloudflare_cdp(
                     print(f"  ⚠️  下载目录初始化异常: {_e}")
 
             while True:
+                # ── 文章页目标却落在一个 PDF 上：这个 DOI 直接解析到文件 ──
+                #
+                # 例如 10.3788/col201210.121101、10.3367/ufnr.2024.06.t139：
+                # doi.org 302 到一个 .pdf，没有任何文章页。Chrome 的
+                # always_open_pdf_externally 会把它下进**用户的下载目录**，
+                # 而这里的判据（DOI、body、标题）永远等不到 —— 实测白等两轮
+                # 各 60 秒。所以一见到主框架的 PDF 响应就取消那个下载、把 URL
+                # 交回调用方，由它按 pdf-only 处理（元数据取 Crossref）。
+                if not pdf_mode:
+                    _direct = direct_pdf_url_in(result.get("responses"))
+                    if _direct:
+                        print(f"  📄 页面直接是 PDF（没有文章页）: {_direct[:90]}")
+                        # downloadWillBegin can trail the response by a beat;
+                        # a cheap browser-side command pumps the event queue.
+                        for _ in range(6):
+                            if _downloads_seen:
+                                break
+                            try:
+                                await _send(ws, "Browser.getVersion", timeout=2)
+                            except Exception:
+                                pass
+                            await asyncio.sleep(0.5)
+                        for _d in _downloads_seen:
+                            try:
+                                await _send(ws, "Browser.cancelDownload",
+                                            {"guid": _d.get("guid")}, timeout=5)
+                                print(f"  🛑 已取消浏览器自己发起的下载"
+                                      f"（{_d.get('suggestedFilename') or '?'}）"
+                                      f"—— PDF 交给常规下载流程")
+                            except Exception as _ce:
+                                print(f"  ⚠️  取消下载失败: {_ce}")
+                        result["direct_pdf_url"] = _direct
+                        result["ws_url"] = _current_ws_url
+                        return result
+
                 # ── 文件目标：捕获里已经出现目标 URL 的非网页响应就收工 ──
                 #
                 # ⚠️ 只在 pdf_mode 下成立。正文页的目标**就是** HTML，
@@ -2834,6 +2912,42 @@ if __name__ == "__main__":
 # ==========================================================================
 # 4. Throwaway instance
 # ==========================================================================
+
+
+@contextlib.asynccontextmanager
+async def downloads_denied(port: int):
+    """Deny downloads in the browser at *port* for the duration of the block.
+
+    Used around the article-page preload: a DOI that resolves straight to a
+    PDF would otherwise be saved by Chrome itself into the profile's download
+    directory (the user's own ~/Downloads) -- a 600 KB file finishes before
+    the downloadWillBegin event can be answered with a cancel.
+
+    ⚠️ The override lives as long as the CDP session that set it. The first
+    version set it on a socket and closed it at once, and the file still
+    landed: Chrome drops the override when that client detaches. So the
+    browser socket stays open until the block ends, and the profile's own
+    preferences come back by themselves when it closes. Only for use before
+    Playwright attaches (it sets its own behaviour on connect).
+    """
+    ws = None
+    try:
+        with urllib.request.urlopen(
+                f'http://127.0.0.1:{port}/json/version', timeout=3) as resp:
+            ws_url = json.loads(resp.read()).get('webSocketDebuggerUrl')
+        ws = await websockets.connect(ws_url, max_size=None)
+        await _send(ws, "Browser.setDownloadBehavior", {"behavior": "deny"},
+                    timeout=5)
+    except Exception as exc:
+        print(f"  ⚠️  无法在预载期间禁止下载: {exc}")
+    try:
+        yield
+    finally:
+        if ws is not None:
+            try:
+                await ws.close()
+            except Exception:
+                pass
 
 
 async def open_url_via_cdp(url: str, port: int, *, expected_doi: str = '',

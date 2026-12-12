@@ -343,6 +343,39 @@ UChicago、前缀没变，落地在 `journals.uchicago.edu/doi/10.1093/…`，�
 - `--force-headed`、`FRESH_PROFILE`、`BATCH_SLEEP`、各种 `DP_*` 超时全部照旧 ——
   两层都走同一个批次循环，没有另一套旋钮
 
+### DOI 直接解析到 PDF：自动按 pdf-only 处理
+
+用户要求。有些 DOI 根本没有文章页，`doi.org` 直接 302 到一个文件：
+`10.3367/ufnr.2024.06.t139` → `ufn.ru/tribune/trib139.pdf`、
+`10.3788/col201210.121101` → `researching.cn/ArticlePdf/…pdf`、
+`10.59277/romjphys.2025.70.909` → `rjp.nipne.ro/…/RomJPhys.70.909.pdf`。
+以前的结果：无头 `Page.goto: Download is starting` 后 handler 对着空页面产出一个
+20 行的空壳；有头预载**把 PDF 下进用户自己的 `~/Downloads`**，再白等两轮各 60 秒。
+现在三处都会认出它，然后走 `_pdf_link_direct_download`（与 `--json` 给 `pdf_link`
+同一条路：元数据全部取 Crossref，只为取文件起一次浏览器）：
+
+1. **导航前**：Crossref 的 `resource.primary.URL`（就是 doi.org 的跳转目标）路径以
+   `.pdf` 结尾（`crossref_direct_pdf_url`）。上面三篇都在这一步命中，**零导航**。
+   给了显式 `link`、`--by-chapter`、`force_publisher` 时不走这条
+2. **无头预检**：goto 抛 `Download is starting`（`is_download_start_error`），
+   不再接着试下一个候选（doi.org 只会把同一个文件再下一遍）
+3. **有头预载 / Playwright 导航**：主框架收到 `Document` + `application/pdf`
+   （`chrome_session.direct_pdf_url_in`；octet-stream 加 `.pdf` 路径也算）。
+   预载随即 `Browser.cancelDownload` 掉浏览器自己发起的下载并交回 `direct_pdf_url`
+- ❌ **光取消不够**：600 KB 的文件在 downloadWillBegin 事件到达之前就下完了，实测仍落进
+  `~/Downloads`。所以预载期间整个浏览器 `Browser.setDownloadBehavior: deny`
+  （`downloads_denied`）。⚠️ **这个覆盖只活在设置它的那个 CDP 会话里** —— 第一版设完就关
+  socket，文件照样落盘；现在 socket 一直开到预载结束，关掉后 profile 自己的设置自动恢复。
+  只能用在 Playwright 连上**之前**（它连上时会设自己的下载行为）
+- 📌 `rjp.nipne.ro` 的证书链不全（缺中间证书，openssl 报 `unable to get local issuer
+  certificate`），但 **Chrome 会自己按 AIA 补链**，一次性 Chrome 直接下到了 —— 不需要
+  忽略证书错误，所以没有加 `--ignore-certificate-errors`
+- 📌 顺带：Crossref 有的记录 `given` 和 `family` 都写全名（COL 那篇
+  `given = family = "Huiqiang Liu"`），拼起来名字印两遍。两者相同时只取一个
+- ✅ 实测三篇（Crossref 前置判据）全部拿到 PDF，目录名/作者/刊名/年份齐全；
+  用 `link=https://doi.org/…` 绕过前置判据强制走运行时：COL（有头预载）与 UFN（无头预检）
+  都识别并拿到 PDF，`~/Downloads` 里不再多出文件
+
 ### Sci-Hub 作为第三条取 PDF 的路（`--scihub`）
 
 `--scihub` 先问镜像 `{mirror}/{doi}` 要出 PDF 地址，然后走的**就是上面第二层**
