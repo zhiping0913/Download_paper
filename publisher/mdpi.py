@@ -253,7 +253,7 @@ class MDPIHandler(PublisherHandler):
         # the same way.
         for el in soup.find_all(attrs={'aria-label': True}):
             del el['aria-label']
-        for attr in ('role', 'tabindex'):
+        for attr in ('role', 'tabindex', 'target', 'rel'):
             for el in soup.find_all(attrs={attr: True}):
                 del el[attr]
 
@@ -609,12 +609,52 @@ class MDPIHandler(PublisherHandler):
             return True
         return False
 
-    #: An article section's own id/class: "sec2dot1-symmetry-17-01873".
-    _SECTION_RE = re.compile(r'^sec\d+(?:dot\d+)*-')
+    #: Markup that only article content carries. A section holding none of it
+    #: is site chrome ("Article Metrics" is an <h2> in a <section> too).
+    _CONTENT_CLASSES = ('html-p', 'html-fig-wrap', 'html-table-wrap')
+
+    @classmethod
+    def _sections_by_heading(cls, soup) -> List:
+        """New layout: every article section, found through its ``<h2>``.
+
+        ❌ The first version of this fallback keyed on the section id
+        ``secN-<journal>-<id>`` -- and appendices are ``appN-…``, notes and
+        acknowledgments have no id at all. 10.3390/technologies9020034 lost
+        "Appendix A. The Black-Body Radiation Temperature" and "Appendix B"
+        (with Figure A1, downloaded but never referenced) without a word.
+        Any id list is the next missing section waiting to happen, so walk the
+        headings: each ``<h2>``'s enclosing ``<section>``, in document order.
+
+        Skipped: the abstract (rendered separately), sections with dedicated
+        handling (``_is_back_skip``: references, gallery), sections with no
+        article markup (site chrome), sections inside one already taken, and
+        repeats -- the new page can ship the same section twice (shell copy +
+        full-text copy), so dedupe on id, else on heading text.
+        """
+        out, seen = [], set()
+        for h2 in soup.find_all('h2'):
+            sec = h2.find_parent('section')
+            if sec is None:
+                continue
+            if sec.get('id') == 'html-abstract' or 'html-abstract' in (sec.get('class') or []):
+                continue
+            if cls._is_back_skip(sec):
+                continue
+            if sec.find(class_=cls._CONTENT_CLASSES) is None:
+                continue
+            if any(p in out for p in sec.parents):
+                continue
+            key = sec.get('id') or h2.get_text(' ', strip=True)
+            if key in seen:
+                continue
+            seen.add(key)
+            out.append(sec)
+        return out
 
     @classmethod
     def _body_containers(cls, soup) -> List:
-        """The element(s) holding the article body, in document order.
+        """The element(s) holding the article, in document order, and whether
+        they already include the back matter.
 
         ❌ **``div.html-body`` is not always there.** MDPI's newer article page
         is a Nuxt app whose response carries the full text as a **second HTML
@@ -624,21 +664,17 @@ class MDPIHandler(PublisherHandler):
         **empty body with no error** -- measured on
         10.3390/sym17111873: ``html-body`` 0, while ``html-p`` 71,
         ``html-fig-wrap`` 12 and ``html-table_show`` 2 were all present.
-
-        📌 What both layouts DO share is the section markup itself:
-        ``<section id="secN-<journal>-<id>">`` holding an ``<h2>`` and
-        ``div.html-p``. So the fallback walks those directly -- the top-level
-        ones only, since the walker recurses into subsections itself.
+        The new layout is walked by heading (``_sections_by_heading``), which
+        covers body, back matter and appendices in one document-order pass.
         """
         body = soup.find('div', class_='html-body')
         if body is not None:
-            return [body]
-        sections = [s for s in soup.find_all('section', id=cls._SECTION_RE)
-                    if s.find_parent('section', id=cls._SECTION_RE) is None]
+            return [body], False
+        sections = cls._sections_by_heading(soup)
         if sections:
             print(f"  ↪ MDPI 新版页面：没有 html-body，按 {len(sections)} 个"
-                  f" section[id^=secN-] 取正文")
-        return sections
+                  f" <h2> 所在的 section 取正文（含附录与后置段）")
+        return sections, True
 
     @classmethod
     def _back_sections(cls, soup) -> List:
@@ -691,7 +727,7 @@ class MDPIHandler(PublisherHandler):
         table_index = cls._build_table_index(soup)
 
         body_parts: List[str] = []
-        containers = cls._body_containers(soup)
+        containers, has_back = cls._body_containers(soup)
         if not containers:
             return abstract_md, ''
         for container in containers:
@@ -699,9 +735,10 @@ class MDPIHandler(PublisherHandler):
 
         # Back-matter (Author Contributions / Funding / Acknowledgments /
         # Conflicts of Interest / …) in document order, skipping the sections
-        # with dedicated handling.
-        for sec in cls._back_sections(soup):
-            cls._walk_body(sec, body_parts, table_index)
+        # with dedicated handling. The heading walk already took them.
+        if not has_back:
+            for sec in cls._back_sections(soup):
+                cls._walk_body(sec, body_parts, table_index)
 
         body_md = '\n'.join(body_parts).strip()
         body_md = re.sub(r'\n{3,}', '\n\n', body_md)

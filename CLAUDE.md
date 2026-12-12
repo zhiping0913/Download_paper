@@ -3393,6 +3393,13 @@ md 里 `:::` 围栏、`{#…}`、`[^`、裸 `<table>`、`_small`、"Google Schol
   `clear:both` 占位）被 pandoc 渲染成 `::: {style="text-indent:0em;"}` 围栏。
   ⚠️ 要**unwrap 整个元素**，不能只删属性 —— 删掉属性后 pandoc 会改印一个字面的
   `<div>` 标签，两种都会进 md
+- ❌ **附录整段丢失**（用户报告 `10.3390/technologies9020034`）：新版兜底原来按 section id `secN-` 取正文，后置段按
+  `html-notes`/`html-ack` 类取，而附录是 `section#appN-…` —— 两边都不认，Appendix A/B 连同 Figure A1（图已下载）
+  **静默不进 md**。现在新版页面**按 `<h2>` 遍历**（`_sections_by_heading`）：每个 h2 所在的 section 按文档顺序一次取齐
+  正文、后置段、附录；跳过摘要、`_is_back_skip`（参考文献等）、不含 `html-p`/`html-fig-wrap`/`html-table-wrap` 的（站点
+  界面，如 "Article Metrics"），按 id（没有就按标题文字）去重。旧版（有 `div.html-body`）路径不变。
+  ✅ 本机 10 份 MDPI 存档离线新旧对照：只增不减 —— 3 篇补回附录（含 A.1–A.4 小节）、3 篇补回 Supplementary Materials 说明段；
+  顺带把 `target`/`rel` 加进要删的属性（`{target="_blank"}` 残留）。端到端该篇 md 232 行，`![Figure A1](…g0A1.png)` 就位
 - ⚠️ **新旧两版是同一个 URL 交替供给的**（同一篇文章，用户那次拿到新版，我这次
   重跑拿到旧版），所以两条路都得留着，不能按"日期/刊物"去猜
 - ✅ 实测同一篇 `10.3390/sym17111873` 两版对照：新版（用户那份响应，
