@@ -4,6 +4,8 @@ These functions are publisher-agnostic and can be reused across different publis
 """
 
 import asyncio
+import base64
+import time
 import json
 import os
 import re
@@ -200,6 +202,67 @@ async def evaluate_with_timeout(page, expression, arg=None, *,
     except asyncio.TimeoutError:
         print(f"    ⏱️  {what} 超过 {budget:g}s 未返回，判定为卡死并放弃")
         raise
+
+
+async def refetch_document_via_cdp(page, url: str, *,
+                                   timeout_s: float = 60.0) -> str:
+    """Fetch *url* again through the browser process (``Network.loadNetworkResource``).
+
+    The Playwright-side twin of ``chrome_session._refetch_document_via_browser``.
+    ``response.text()`` is ``Network.getResponseBody``, and Chrome keeps at
+    most 10 MB per response for it: AIP 10.1063/1.2227036's article HTML is
+    20.6 MB, ``text()`` raised, and the headless capture kept an 8,577-char
+    iframe document as "the article" (an empty paper.md, no error).
+    loadNetworkResource is served by the browser process, so it answers even
+    while the page's scripts have pinned the renderer; it uses this page's
+    cookies, IP and TLS fingerprint. Returns '' on failure.
+    """
+    if not (page and url):
+        return ''
+    deadline = time.monotonic() + timeout_s
+    cdp = None
+    try:
+        cdp = await page.context.new_cdp_session(page)
+        info = await asyncio.wait_for(cdp.send('Target.getTargetInfo'), 10)
+        frame_id = (info.get('targetInfo') or {}).get('targetId')
+        if not frame_id:
+            return ''
+        got = await asyncio.wait_for(cdp.send('Network.loadNetworkResource', {
+            'frameId': frame_id, 'url': url,
+            'options': {'disableCache': False, 'includeCredentials': True},
+        }), max(1.0, deadline - time.monotonic()))
+        res = got.get('resource') or {}
+        handle = res.get('stream')
+        if not (res.get('success') and handle):
+            return ''
+        chunks = []
+        try:
+            while True:
+                piece = await asyncio.wait_for(
+                    cdp.send('IO.read', {'handle': handle, 'size': 1 << 22}),
+                    max(1.0, deadline - time.monotonic()))
+                data = piece.get('data')
+                if data:
+                    chunks.append(base64.b64decode(data)
+                                  if piece.get('base64Encoded')
+                                  else data.encode('utf-8', 'replace'))
+                if piece.get('eof'):
+                    break
+        finally:
+            try:
+                await asyncio.wait_for(cdp.send('IO.close', {'handle': handle}), 5)
+            except Exception:
+                pass
+        return b''.join(chunks).decode('utf-8', 'replace')
+    except Exception as exc:
+        print(f"    ⚠️  浏览器重取文档失败（{type(exc).__name__}: {str(exc)[:80]}）")
+        return ''
+    finally:
+        if cdp is not None:
+            try:
+                await cdp.detach()
+            except Exception:
+                pass
 
 
 async def read_body_with_timeout(response, *, timeout_s: float = None,

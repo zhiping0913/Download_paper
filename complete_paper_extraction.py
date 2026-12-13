@@ -72,6 +72,7 @@ from core import (
 # way wiley/optica/iop do, rather than widening core/__init__'s public surface
 # with what is internal plumbing.
 from core.utilities import (
+    refetch_document_via_cdp,
     cookies_for_requests,
     write_netscape_cookie_file,
     browser_user_agent,
@@ -461,7 +462,22 @@ class PageCapture:
                 if (response.request.resource_type == 'document'
                         and response.ok
                         and 'text/html' in response.headers.get('content-type', '')):
-                    body = await response.text()
+                    try:
+                        body = await response.text()
+                    except Exception as exc:
+                        # ⚠️ text() is getResponseBody, capped at 10 MB per
+                        # response: AIP 10.1063/1.2227036 is 20.6 MB and was
+                        # silently dropped here. Main-frame only -- one extra
+                        # request for the article, not one per iframe.
+                        if response.frame != response.frame.page.main_frame:
+                            return
+                        print(f"  ⚠️  取不到文档响应体（{str(exc)[:60]}），"
+                              f"改由浏览器进程重取")
+                        body = await refetch_document_via_cdp(
+                            response.frame.page, response.url)
+                        if not body:
+                            return
+                        print(f"  ✓ 浏览器重取文档 {len(body):,} 字符")
                     self.documents.append(body)
                     # The Playwright listener sees no loaderId; '' means
                     # "unknown", which restrict_to_article_load treats as

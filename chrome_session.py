@@ -1188,6 +1188,75 @@ _DEFAULT_API_HARVEST = DEFAULT_API_HARVEST
 _api_harvest_patterns = api_harvest_patterns
 
 
+#: Buffer sizes handed to Network.enable (see the call). Chrome's defaults are
+#: 10 MB per resource / 100 MB total.
+NETWORK_RESOURCE_BUFFER = 64 * 1024 * 1024
+NETWORK_TOTAL_BUFFER = 256 * 1024 * 1024
+
+
+async def _refetch_document_via_browser(ws, entry: dict,
+                                        timeout_s: float = 60.0) -> bool:
+    """Fetch a Document's URL again with ``Network.loadNetworkResource``.
+
+    📌 **Served by the browser process, not the renderer** -- so it still
+    answers when the page's scripts have pinned the renderer (measured on
+    AIP 10.1063/1.2227036: Runtime.evaluate and getResponseBody both silent,
+    this returned all 20,645,207 bytes in 3-4 s). Same cookies, IP and TLS
+    fingerprint as the tab; nothing runs inside the page.
+
+    ⚠️ It is a second GET of the page, so it is only the fallback for a body
+    that getResponseBody could not give (evicted or renderer not answering).
+    """
+    frame_id = entry.get("frameId")
+    url = entry.get("url") or ""
+    if not (frame_id and url.startswith(("http://", "https://"))):
+        return False
+    deadline = time.monotonic() + timeout_s
+    try:
+        got = await _send(ws, "Network.loadNetworkResource", {
+            "frameId": frame_id, "url": url,
+            "options": {"disableCache": False, "includeCredentials": True},
+        }, timeout=timeout_s)
+        res = got.get("resource") or {}
+        handle = res.get("stream")
+        if not (res.get("success") and handle):
+            print(f"  ⚠️  浏览器重取文档失败: "
+                  f"{res.get('netErrorName') or res.get('httpStatusCode') or '未知'}")
+            return False
+        chunks = []
+        try:
+            while True:
+                left = deadline - time.monotonic()
+                if left <= 0:
+                    print("  ⚠️  浏览器重取文档超时")
+                    return False
+                piece = await _send(ws, "IO.read",
+                                    {"handle": handle, "size": 1 << 22},
+                                    timeout=left)
+                data = piece.get("data")
+                if data:
+                    chunks.append(base64.b64decode(data)
+                                  if piece.get("base64Encoded")
+                                  else data.encode("utf-8", "replace"))
+                if piece.get("eof"):
+                    break
+        finally:
+            try:
+                await _send(ws, "IO.close", {"handle": handle}, timeout=5)
+            except Exception:
+                pass
+    except Exception as exc:
+        print(f"  ⚠️  浏览器重取文档失败: {exc}")
+        return False
+    raw = b"".join(chunks)
+    if not raw:
+        return False
+    entry["body"] = raw.decode("utf-8", "replace")
+    print(f"  ✓ 响应体取不到，改由浏览器进程重取文档（{len(raw):,} 字节）: "
+          f"{url[:90]}")
+    return True
+
+
 async def _harvest_document_bodies(ws, sink: dict, limit: int = 48, *,
                                    budget_s: float = 20.0,
                                    per_cmd_s: float = 6.0) -> int:
@@ -1266,6 +1335,23 @@ async def _harvest_document_bodies(ws, sink: dict, limit: int = 48, *,
     if gave_up:
         print(f"  ⚠️  取响应体中止（渲染进程不答或超过 {budget_s:.0f}s 预算）："
               f"已取到 {fetched} 份")
+    # The article is the document whose body matters, and it is the one most
+    # likely to be lost (big ones get evicted; heavy ones wedge the renderer).
+    # Refetch only the largest missed 200 document -- one extra request, not
+    # one per iframe.
+    if not any(isinstance(e.get("body"), str) and e.get("type") == "Document"
+               and e.get("status") == 200 and len(e["body"]) > 2000
+               for e in sink.values()):
+        cands = [e for e in sink.values()
+                 if e.get("type") == "Document" and e.get("body") is None
+                 and e.get("finished") and e.get("status") == 200
+                 and not e.get("refetch_tried")
+                 and _is_page_mime(e.get("mimeType"))]
+        cands.sort(key=lambda e: e.get("encodedLength") or 0, reverse=True)
+        if cands:
+            cands[0]["refetch_tried"] = True   # once per document, not per poll
+        if cands and await _refetch_document_via_browser(ws, cands[0]):
+            fetched += 1
     return fetched
 async def _doi_in_captured_documents(ws, sink: dict, doi: str) -> bool:
     """Is ``doi`` in a captured response that is not itself a challenge page?
@@ -1811,7 +1897,7 @@ async def has_cf_clearance_cdp(url: str, debug_port: int = 9222) -> bool:
     if not ws_url:
         return False
     try:
-        async with websockets.connect(ws_url, max_size=10 * 1024 * 1024, open_timeout=10) as ws:
+        async with websockets.connect(ws_url, max_size=None, open_timeout=10) as ws:
             result = await _send(ws, "Network.getAllCookies")
             cookies = result.get("cookies", [])
             return any(
@@ -1991,7 +2077,7 @@ async def bypass_cloudflare_cdp(
             return result
 
     try:
-        async with websockets.connect(ws_url, max_size=10 * 1024 * 1024, open_timeout=10) as ws:
+        async with websockets.connect(ws_url, max_size=None, open_timeout=10) as ws:
             _current_ws_url = ws_url
 
             # 启用必要的域。
@@ -2005,7 +2091,17 @@ async def bypass_cloudflare_cdp(
             # 无 id 的事件消息，本模块从不消费 CDP 事件），暂按原样保留，
             # 要不要一并清掉另行决定。
             await _send(ws, "Page.enable")
-            await _send(ws, "Network.enable")
+            # ⚠️ Chrome keeps at most **10 MB per response** for
+            # getResponseBody by default and evicts anything larger. Measured
+            # on AIP 10.1063/1.2227036 (J. Phys. Chem. Ref. Data, huge line
+            # tables): the article HTML is **20.6 MB**, getResponseBody
+            # answered "Request content was evicted from inspector cache", the
+            # capture came back empty, and the run reloaded that page twice
+            # more -- each load nearly freezing the machine.
+            await _send(ws, "Network.enable", {
+                "maxResourceBufferSize": NETWORK_RESOURCE_BUFFER,
+                "maxTotalBufferSize": NETWORK_TOTAL_BUFFER,
+            })
 
             # ⚠️ Network.enable is no longer optional. The comment above used to
             # call it redundant and float removing it; it is now what makes the
@@ -3305,7 +3401,7 @@ async def _download_via_referer_click(session, referer_url: str, target_url: str
         return result
 
     try:
-        async with websockets.connect(ws_url, max_size=10 * 1024 * 1024,
+        async with websockets.connect(ws_url, max_size=None,
                                       open_timeout=10) as ws:
             # No Page.enable / Network.enable here. Those exist only to start
             # event pushes, and _send discards every message without an id --

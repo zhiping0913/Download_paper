@@ -3103,6 +3103,30 @@ id 随即空出。⚠️ **而一条命令一旦被放弃（超时），它的 i
   另一版在文章页 1.0s 答话后 break，于是**整个卡顿窗口都没撞上**。
   判据必须是「在**目标 URL** 上、**连续**答话」
 
+#### ❌ 超过 10 MB 的文章页：响应体被 Chrome 驱逐，捕获为空，于是整页重载三遍
+
+用户报告 AIP `10.1063/1.2227036`（J. Phys. Chem. Ref. Data，Kr 的谱线表）：页面一开始就完整加载了，随后电脑近乎死机，
+日志是 `取响应体中止…已取到 0 份` → 预载页面检查超时 → Fallback **再载一次** → Playwright `goto` **第三次** →
+两次 view-source 各 90 秒超时 → 空正文。
+
+- 📌 **病根不是渲染进程卡死，是缓冲上限**：文章 HTML 有 **20.6 MB**（14 万个 `<td>`、5.7 万个 `<math>`），而 Chrome 给
+  `getResponseBody` 留的缓冲默认**每个响应 10 MB**。实测渲染进程还在答话时 `getResponseBody` 就报
+  `Request content was evicted from inspector cache`。Playwright 的 `response.text()` 是同一条命令，无头那侧同样拿不到 ——
+  而且那个异常被静默吞掉，于是一份 8,577 字符的 iframe 文档被当成文章，产出 `AIP Article` 空壳
+- 📌 修法两层：① `Network.enable` 带 `maxResourceBufferSize` 64 MB / `maxTotalBufferSize` 256 MB（实测之后
+  `getResponseBody` 拿到 20,547,353 字符）；② 取不到文档响应体（驱逐**或**渲染进程不答）时，用
+  **`Network.loadNetworkResource` + `IO.read` 由浏览器进程重取**那份文档 —— 它不经渲染进程，实测页面卡死期间
+  3–4 秒拿回全部 20,645,207 字节。只重取**最大的那份 200 文档**、每份只试一次（是一次额外 GET，不是每个 iframe 一次）。
+  CDP 预载侧在 `_harvest_document_bodies`（`_refetch_document_via_browser`），Playwright 侧在 `PageCapture.attach`
+  （`core.utilities.refetch_document_via_cdp`，只管主框架）
+- ⚠️ **websocket 的 `max_size` 也要放开**：预载那几条连接原来是 10 MB，一条 20 MB 的 `getResponseBody` 回复会直接把连接关掉
+  （`sent 1009 (message too big)`），连带后面的重取一起失败
+- 📌 捕获里有文章之后，主流程本来就「离线继续、不校验实时页面」，所以重载那一串自然消失
+- ✅ 实测有头：预载首轮就 `✅ DOI 见于捕获的响应` → `✓ 捕获里已有文章原始响应，离线继续` —— 没有 Fallback、没有第二、三次加载
+- ⚠️ **剩下的是这篇本身的体量，没修**：AIPHandler 处理这份 HTML 要十几分钟（183 张表逐张重解析 + pandoc，profile 显示
+  120 秒做完 40 张），是线性推进而不是卡死；完整跑一次时整机内存吃紧、进程被系统回收，没能跑到产出 md。
+  不为这一篇重写表格管道
+
 #### ❌ 顺带查出来的：那篇的 12 张图是"名字写着 PNG 的 PostScript"
 
 跑这篇时发现产出目录里 **12 个 `figure_N.png`，`magic` 全部答
