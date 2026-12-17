@@ -433,6 +433,27 @@ def captured_api_body(captured: dict, path_suffix: str) -> str:
     return captured_api_entry(captured, path_suffix)[0]
 
 
+# DOI 里常见的「长得像 ASCII、其实不是」的字符。来源多半是从 PDF / 网页复制：
+# 排版软件把连字符换成 U+2010，或夹带软连字符、零宽字符。带着它们去问 Crossref
+# 和 doi.org 都是查无此文，落盘的 doi 也和别处对不上。
+_DOI_DASHES = dict.fromkeys(map(ord, '\u2010\u2011\u2012\u2013\u2014\u2015'
+                                    '\u2212\ufe58\ufe63\uff0d'), '-')
+_DOI_INVISIBLE = dict.fromkeys(map(ord, '\u00ad\u200b\u200c\u200d\u2060\ufeff'), None)
+
+
+def normalize_doi(doi: str) -> str:
+    """Return *doi* with non-standard characters replaced by their ASCII forms.
+
+    NFKC folds full-width forms (``／`` → ``/``); dash look-alikes such as
+    U+2010 become ``-``; soft hyphens and zero-width characters are dropped;
+    whitespace is stripped. Case is left alone.
+    """
+    import unicodedata
+    s = unicodedata.normalize('NFKC', str(doi or ''))
+    s = s.translate(_DOI_DASHES).translate(_DOI_INVISIBLE)
+    return s.strip()
+
+
 def pick_raw_article_html(candidates, doi: str = '') -> str:
     """Choose the document response that is actually the article.
 

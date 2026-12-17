@@ -72,6 +72,7 @@ from core import (
 # way wiley/optica/iop do, rather than widening core/__init__'s public surface
 # with what is internal plumbing.
 from core.utilities import (
+    normalize_doi,
     refetch_document_via_cdp,
     cookies_for_requests,
     write_netscape_cookie_file,
@@ -3991,7 +3992,9 @@ async def complete_extraction_workflow(
     7. Save everything
     """
 
-    doi = doi.strip()
+    # 不标准的字符（U+2010 连字符、全角斜杠、零宽字符…）在这里就修正：
+    # Crossref、doi.org 与落盘用的都是这一份
+    doi = normalize_doi(doi)
     output_path = Path(output_file or OUTPUT_DIR).expanduser().resolve()
     output_path.mkdir(parents=True, exist_ok=True)
     captured_data_dir = output_path / doi.replace('/', '_')
@@ -5917,6 +5920,13 @@ JSON 格式:
             except Exception as e:
                 print(f"❌ 读取 JSON 时出错: {e}")
                 sys.exit(1)
+
+        for a in articles:
+            fixed = normalize_doi(a['doi'])
+            if fixed != a['doi']:
+                print(f"  ↪ DOI 含不标准字符，已修正: {a['doi']!r} → {fixed}")
+                a['doi'] = fixed
+        articles = [a for a in articles if a['doi']]
 
         if not articles:
             print("❌ 没有有效的 article")

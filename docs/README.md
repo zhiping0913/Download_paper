@@ -270,6 +270,8 @@ Crossref 响应，只为取文件起一次浏览器。两层的有头/无头都�
 `crossref.json`；PDF 未下成则返回 `None`（批次记为失败），但 `metadata.json` 里
 记着 `pdf_link`，可据此重试。
 
+**输入的 DOI** 先经 `core.utilities.normalize_doi()` 修正不标准字符（U+2010 等横线 → `-`、全角 → 半角、删零宽字符；不改大小写），之后 Crossref、doi.org、落盘都用修正后的值。
+
 **DOI 直接解析到 PDF** 时自动进入 `pdf_link` 那一层（没有文章页可访问）：导航前
 Crossref 的 `resource.primary.URL` 以 `.pdf` 结尾就直接用它；否则无头预检的 goto 变成
 下载、或有头预载 / 导航收到主框架的 `application/pdf` 时改道。有头预载期间浏览器禁止

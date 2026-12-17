@@ -291,6 +291,16 @@ UChicago、前缀没变，落地在 `journals.uchicago.edu/doi/10.1093/…`，�
 - ⚠️ **既有存档的目录名不会跟着改**（本机 captured_data 里命中这些字符的有 0 个），
   重跑同一篇会**新建**一个名字不同的目录
 
+## 输入的 DOI 先修正不标准字符（`core.utilities.normalize_doi`）
+
+用户要求。从 PDF / 网页复制来的 DOI 常带「长得像 ASCII」的字符：`10.1088/0031‐9155/45/2/317` 里的是 **U+2010**
+不是 `-`，带着它问 Crossref、开 doi.org 都是查无此文。现在读入时（`--doi`/`--file`/`--json`，并在
+`complete_extraction_workflow` 开头再过一遍，`--by-chapter` 的章节也覆盖）做 NFKC（全角 `／` → `/`）、各种横线
+（U+2010–2015、U+2212、全角/小号连字符）→ `-`、删软连字符与零宽字符、去首尾空白；改了就打印一行。
+Crossref、doi.org、`metadata.json` 用的都是修正后的那份。
+- ⚠️ **不改大小写**：程序此前也从不小写化 DOI（DOI 本身不分大小写，但 APS 路径分，见 APS 一节）
+- ✅ 实测上面那条：`↪ DOI 含不标准字符，已修正` → Crossref 命中、`metadata.json` 的 `doi` 是 `10.1088/0031-9155/45/2/317`
+
 ## 跳过 PDF（`--pdf=False` / `DP_PDF=0`）
 
 默认 `True`，照常下。`False` 时**只跳过 PDF 下载**，链接仍写进 `metadata.json`
