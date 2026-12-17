@@ -13,6 +13,7 @@
 10.1038/s41598-019-57119-x   #scientific reports, section-title, figure, supplementary
 10.1038/s42005-024-01811-6   #Communications Physics, section-title, article-equation, figure, table, Code availability, supplementary
 10.1038/s41586-026-10400-2   #nature, figure, Formula, supplementary, Extended data figures and tables
+10.1038/s41578-019-0124-1   #box with figure
 10.1038/s41598-024-61041-2   #scientific reports, table, figure, formula, supplementary (m3u8 video)
 10.1140/epjd/s10053-026-01142-x   #The European Physical Journal D, Graphical abstract, figure, formula, supplementary (m3u8 video)
 10.1007/978-981-15-2381-6   #springer book, chapter, Formula, article-equation, figure, table
@@ -27,6 +28,8 @@
 10.1063/1.2844352   #section-title, figure, mathFormula (multiple lines, formula description)
 10.1063/1.4960973   #section-title, figure, mathFormula, table with footnote
 10.1063/5.0201401   #section-title, figure, mathFormula, table, supplementary (empty figshare)
+10.1063/5.0173097   #section-title, figure, mathFormula, m3u8 video
+10.1063/5.0003114   #section-title, figure, table, mathFormula, m3u8 video
 10.1063/1.3152994   #Publisher's Note (errata), bullet list with inline mathFormula
 10.1063/5.0083990   #h3,h4,h5,h6 section-title with formula, figure, mathFormula, table with formula
 10.1063/5.0294656   #section-title, figure, mathFormula, table, multiple algorithm diagrams not in figure block, nested list
@@ -55,6 +58,7 @@
 10.1017/hpl.2019.36   #figure (a large number of high-resolution images),
 10.1017/hpl.2018.33   #figure, mathFormula (hidden latex behind svg), table
 10.1017/hpl.2022.24   #figure, table with note, inline formula
+10.1017/s0022377825000297   #table, body in div.body without div.sec
 
 ## sciencedirect, Elsevier
 10.1016/j.jcp.2019.109131   #figure, formula(matrix in multiple lines), table with formula
@@ -77,6 +81,8 @@
 ## oup
 10.1093/mnras/stz656   #figure, display-formula, table, nested list, supplemental
 10.1093/ptep/pts067   #figure, display-formula, nested list, footnote, supplemental
+10.1093/mnras/stx2680   #table with notes, footnote, figure, display-formula
+10.1093/mnras/stw250   #figure (in appendix), display-formula, nested list
 10.1093/pnasnexus/pgag197   #Significance Statement, inline and display-formula, nested list, figure, table, footnote, supplemental
 10.1093/acprof:oso/9780198562641.001.0001   #book
 
@@ -102,6 +108,7 @@
 10.1021/jacs.5b00033   #Visual Abstract, table with figure and footnote, figure (scheme) caption with footnote in nested lists, reference with nested list, supporting information (pdf and cif)
 10.1021/jacs.5c18820   #Visual Abstract, article text without their own h2, supporting information 
 10.1021/acsaem.5c03054   #Visual Abstract, h3, display-formula, nested list, supporting information
+10.1007/s13361-016-1377-1   #Visual Abstract, formula, table with note, supplemental
 
 ## wiley
 10.1002/eng2.70157   #figure, inline and display-formula, nested list with formula, table with formula
@@ -164,8 +171,8 @@
 10.1051/refdp/2011244   #refletsdelaphysique.fr/
 10.1051/jphys:01984004503062300   #journaldephysique.org/
 10.1051/eas:2007003   #eas-journal.org/
-10.1051/matecconf/201820703003   #matec-conferences.org
-
+10.1051/matecconf/201820703003   #matec-conferences.org/
+10.1051/proc/201653010   #www.esaim-proc.org/
 
 
 
